@@ -4,3 +4,4 @@ Flask-Login>=0.6
 Flask-WTF>=1.2
 Werkzeug>=3.0
 gunicorn
+Pillow

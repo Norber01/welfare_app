@@ -19,6 +19,15 @@ def create_app(config_object="config.Config", **overrides):
     app.config.update(overrides)
 
     os.makedirs(app.instance_path, exist_ok=True)
+    if not os.environ.get("SECRET_KEY") and "SECRET_KEY" not in overrides:
+        # No key supplied: create a random one once and keep it in the instance folder.
+        key_file = os.path.join(app.instance_path, "secret_key")
+        if not os.path.exists(key_file):
+            import secrets
+            with open(key_file, "w") as fh:
+                fh.write(secrets.token_hex(32))
+        with open(key_file) as fh:
+            app.config["SECRET_KEY"] = fh.read().strip()
     os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
 
     db.init_app(app)

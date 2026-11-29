@@ -46,5 +46,7 @@ Then go to **Settings** (association name, currency, monthly due, opening balanc
 Optional sample data to explore with: `flask --app run.py seed-demo` (staff password `password`, e.g. C03 / S0301 is an accountant and C02 / S0202 is a welfare official).
 Forgot the admin password: `flask --app run.py reset-admin`.
 
+**Putting it online from a phone:** see [DEPLOY_PYTHONANYWHERE.md](DEPLOY_PYTHONANYWHERE.md).
+
 For production set `SECRET_KEY` (and optionally `DATABASE_URL`, `UPLOAD_FOLDER`) as environment variables and run behind a WSGI server such as gunicorn: `gunicorn "app:create_app()"`.
 Data is stored in `instance/welfare.db` and uploaded proofs in `instance/uploads/`, so back up the `instance/` folder.

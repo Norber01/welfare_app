@@ -105,8 +105,30 @@ def save_upload(file_storage, prefix):
     if ext not in current_app.config["ALLOWED_EXTENSIONS"]:
         raise ValueError("Proof must be a PDF or image (PDF, PNG, JPG, WEBP).")
     stored = f"{prefix}_{uuid.uuid4().hex}.{ext}"
-    file_storage.save(os.path.join(current_app.config["UPLOAD_FOLDER"], stored))
+    path = os.path.join(current_app.config["UPLOAD_FOLDER"], stored)
+    if ext in ("png", "jpg", "jpeg", "webp") and _shrink_image(file_storage, path):
+        return stored, original
+    file_storage.stream.seek(0)
+    file_storage.save(path)
     return stored, original
+
+
+def _shrink_image(file_storage, path, max_side=1600):
+    """Resize big phone photos so proofs stay small (keeps free hosting storage low)."""
+    try:
+        from PIL import Image, ImageOps
+    except ImportError:
+        return False
+    try:
+        img = ImageOps.exif_transpose(Image.open(file_storage.stream))
+        img.thumbnail((max_side, max_side))
+        fmt = {"png": "PNG", "webp": "WEBP"}.get(path.rsplit(".", 1)[-1], "JPEG")
+        if fmt == "JPEG" and img.mode not in ("RGB", "L"):
+            img = img.convert("RGB")
+        img.save(path, fmt, quality=80, optimize=True)
+        return True
+    except Exception:
+        return False
 
 
 # ---------------------------------------------------------------------------
