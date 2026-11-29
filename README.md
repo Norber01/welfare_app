@@ -1,52 +1,56 @@
 # Staff Welfare Portal
 
-A record-keeping system and dashboard for a staff welfare association with 14 centers.
+Record keeping, dashboard and transparency portal for a staff welfare association with 14 centers.
+It runs entirely on **Firebase's free plan** (Authentication, Firestore and Hosting). There is no server to maintain and nothing to renew.
+
+**👉 To put it online, follow [FIREBASE_SETUP.md](FIREBASE_SETUP.md). It can all be done from a phone.**
 
 ## Who can do what
 
-| Feature | Staff member | Center accountant | Welfare official | Admin |
-|---|---|---|---|---|
-| Log in with **Center ID + Staff ID** and see own contributions / print statement | ✅ | ✅ | ✅ | ✅ |
+| | Staff member | Center accountant | Welfare official | Admin |
+|---|:-:|:-:|:-:|:-:|
+| Log in with **Center ID + Staff ID**, see and print own contributions | ✅ | ✅ | ✅ | ✅ |
 | Dashboard, payment tracker, cash book, reports, expenses, constitution, notices | ✅ | ✅ | ✅ | ✅ |
-| Record the center's monthly payment with **proof of payment** | | ✅ (own center) | | |
+| Record the center's monthly payment with **proof of payment** | | ✅ own center | | |
 | Verify or reject a center payment after checking the proof | | | ✅ | ✅ |
 | Record claims and **see who the beneficiaries are** | | | ✅ | ✅ |
-| See claims (type, amount, date only, names hidden) | ✅ | ✅ | ✅ | ✅ |
-| Record payment of an approved claim (with proof) | | ✅ | | |
+| See claims (type, amount and date only, names hidden) | ✅ | ✅ | ✅ | ✅ |
+| Record payment of an approved claim, with proof | | ✅ | | |
 | Add expenses (e.g. TnT at weddings and funerals) | | | ✅ | ✅ |
 | Post notices, view the audit trail | | | ✅ | ✅ |
-| Add staff / reset passwords | | ✅ (own center) | | ✅ |
-| Manage centers, settings, CSV staff import, edit constitution | | | | ✅ |
+| Add staff and reset passwords | | ✅ own center | | ✅ |
+| Centers, settings, CSV import, edit constitution, backup | | | | ✅ |
+
+These permissions are enforced by the Firestore security rules (`firestore.rules`), not just hidden in the app. Claimant names are stored in a separate collection that only welfare officials can read.
 
 ## Features
-- **Dashboard**: fund balance, personal totals, money-in/out chart, this month's status for all 14 centers, latest notices.
-- **Center payments**: the accountant ticks the staff covered (amount pre-filled from the monthly due), uploads proof (PDF/photo). Each staff member's contribution is then credited to them. A staff member can't be credited twice for the same month.
-- **Payment tracker**: a 14 centers × 12 months grid showing paid/pending/rejected/not paid.
-- **Claims**: welfare officials approve, the accountant pays and attaches proof, and members only see anonymised totals by type.
-- **Expenses**: categorised spending with optional receipts, visible to everyone.
-- **Cash book**: every verified inflow and every outflow with a running balance.
-- **Reports** (generated automatically from the records): monthly report with a written summary, center-by-center expected vs paid, claims by type, expenses by category; annual report with monthly trend and center ranking. Print/PDF and CSV export.
-- **Constitution**: clear, searchable and printable, with a table of contents. Admin edits it in the browser. *It starts with a template, so replace it with your approved constitution.*
-- **Audit trail**: logins, payments, verifications, claims, expenses and setting changes are all logged.
-- Security: hashed passwords, forced password change on first login, CSRF protection, role checks on every action, and proof files served only to permitted users.
+- **Dashboard**: fund balance, personal totals, money in/out chart, this month's status for all 14 centers, notices.
+- **Center payments**: the accountant ticks the staff covered, attaches a photo or PDF proof (photos are compressed automatically), and a welfare official verifies it. A staff member can't be credited twice for the same month.
+- **Payment tracker**: a grid of 14 centers × 12 months.
+- **Claims**: officials approve claims, accountants pay them with proof, and everyone else sees anonymised amounts by type.
+- **Expenses**: categorised and visible to all, with optional receipts.
+- **Cash book**: every inflow and outflow with a running balance.
+- **Automatic reports**: monthly (with a written summary, center-by-center table, claims and expenses) and annual (trend and center ranking). Print/PDF and CSV.
+- **Constitution**: clear, searchable and printable. The admin edits it in the app.
+- **Audit trail**, forced password change on first login, deactivating staff, and one-click JSON backup.
 
-## Run it
-
-```bash
-pip install -r requirements.txt
-flask --app run.py run            # http://127.0.0.1:5000
+## Project layout
+```
+public/             the web app (plain HTML/CSS/JavaScript, no build step)
+  app.js            start-up and Firebase connection
+  views.js          login, setup, layout, dashboard, payments
+  pages.js          claims, expenses, reports, constitution, staff, settings
+  lib.js            shared helpers and finance calculations
+firestore.rules     database security rules
+firebase.json       hosting configuration
+.github/workflows/  automatic deploy to Firebase Hosting on every push
+tests/              security-rule tests (run against the Firebase emulator)
 ```
 
-The first start creates 14 centers (`C01`–`C14`, which you can rename under **Centers**), a constitution template and an administrator:
-
-- Center **C01**, Staff ID **ADMIN**, password **ChangeMe123** (you must change it on first login)
-
-Then go to **Settings** (association name, currency, monthly due, opening balance), **Centers**, and **Staff** (add staff one by one or import a CSV, and give one person per center the *Center Accountant* role).
-
-Optional sample data to explore with: `flask --app run.py seed-demo` (staff password `password`, e.g. C03 / S0301 is an accountant and C02 / S0202 is a welfare official).
-Forgot the admin password: `flask --app run.py reset-admin`.
-
-**Putting it online from a phone:** see [DEPLOY_PYTHONANYWHERE.md](DEPLOY_PYTHONANYWHERE.md).
-
-For production set `SECRET_KEY` (and optionally `DATABASE_URL`, `UPLOAD_FOLDER`) as environment variables and run behind a WSGI server such as gunicorn: `gunicorn "app:create_app()"`.
-Data is stored in `instance/welfare.db` and uploaded proofs in `instance/uploads/`, so back up the `instance/` folder.
+## Developing locally (optional, needs a computer)
+```bash
+npm install -g firebase-tools
+firebase emulators:start --only auth,firestore,hosting --project demo-welfare
+# Set useEmulator: true plus any apiKey/projectId in public/firebase-config.js to point the app at the emulators.
+cd tests && npm install && npm test      # security-rule tests
+```

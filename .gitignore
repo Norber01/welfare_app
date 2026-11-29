@@ -1,6 +1,5 @@
-__pycache__/
-*.pyc
-instance/
-.venv/
-venv/
+node_modules/
+.firebase/
+*.log
 .env
+service-account*.json

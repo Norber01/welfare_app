@@ -1,0 +1,694 @@
+// Claims, expenses, reports, constitution, notices, audit trail, staff, centers and settings.
+import {
+  doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, collection, query, orderBy, limit, writeBatch, runTransaction,
+} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import {
+  S, ROLES, CLAIM_TYPES, EXPENSE_CATEGORIES, PAYMENT_METHODS, $, $$, esc, money, todayISO, currentPeriod, shiftPeriod,
+  periodLabel, fmtDate, fmtDateTime, nl2br, nowISO, parseAmount, badge, stat, options, toast, onSubmit, audit, readProof,
+  monthReport, yearTrend, complianceMatrix, trendChart, hbars, formatArticle, groupSum, sumBy, byId, balanceAt, cents,
+  isAdmin, isOfficer, isAccountant, centerName, memberTotal, friendlyError, modal,
+} from './lib.js';
+import { db, go, render, createStaffAccount, resetStaffPassword, recountStaff } from './views.js';
+
+// ============================================================================
+// Claims
+// ============================================================================
+export function claimsPage({ q }) {
+  const confidential = isOfficer();
+  const status = q.get('status') || '', type = q.get('type') || '';
+  let claims = [...S.claims];
+  if (status) claims = claims.filter((c) => c.status === status);
+  if (type) claims = claims.filter((c) => c.claimType === type);
+  claims.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const paid = S.claims.filter((c) => c.status === 'paid');
+  const year = String(new Date().getFullYear());
+  const byType = groupSum(paid, (c) => c.claimType, (c) => c.amountPaid);
+  return {
+    title: 'Claims',
+    html: `
+    ${confidential ? '<div class="alert alert-warning">🔒 You are viewing confidential beneficiary details as a welfare official. Other staff only see claim types and amounts.</div>'
+      : '<div class="alert alert-info">🔒 To protect members\' privacy, beneficiaries are not shown. You can see every claim type and amount paid out.</div>'}
+    <div class="stats">
+      ${stat('Total paid out', money(sumBy(paid, (c) => c.amountPaid)), `${paid.length} claim(s)`, 'tone-primary')}
+      ${stat('Paid this year', money(sumBy(paid.filter((c) => (c.paidOn || '').startsWith(year)), (c) => c.amountPaid)))}
+      ${stat('Awaiting payment', String(S.claims.filter((c) => c.status === 'awaiting_payment').length), 'approved, not yet paid')}
+    </div>
+    ${byType.length ? `<section class="card"><h2>Paid out by type</h2>${hbars(byType.map(([k, v]) => [k, v.amount, `(${v.count})`]))}</section>` : ''}
+    <form class="toolbar filters" data-filter="claims">
+      <select name="type">${options(CLAIM_TYPES, type, 'All types')}</select>
+      <select name="status">${options([['awaiting_payment', 'Awaiting payment'], ['paid', 'Paid'], ['cancelled', 'Cancelled']], status, 'Any status')}</select>
+      <button class="btn btn-ghost" type="submit">Filter</button>
+      ${confidential ? '<a class="btn" href="#/claims/new">➕ New claim</a>' : ''}
+    </form>
+    <div class="card"><div class="table-wrap"><table class="table">
+      <thead><tr><th>Ref</th><th>Type</th>${confidential ? '<th>Staff member</th>' : ''}<th>Approved</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead>
+      <tbody>${claims.map((c) => {
+        const p = S.claimsPriv[c.id];
+        return `<tr><td><code>${esc(c.ref)}</code></td><td>${esc(c.claimType)}</td>
+        ${confidential ? `<td>${esc(p?.memberName || '—')} <span class="muted small">${esc(p?.centerId || '')}</span>${p?.beneficiaryNote ? `<div class="muted small">${esc(p.beneficiaryNote)}</div>` : ''}</td>` : ''}
+        <td>${fmtDate(c.createdAt)}</td><td class="num">${money(c.status === 'paid' ? c.amountPaid : c.amountApproved)}</td><td>${badge(c.status)}</td>
+        <td>${isAccountant() && c.status === 'awaiting_payment' ? `<a class="btn btn-sm" href="#/claims/${c.id}">Record payment</a>` : `<a href="#/claims/${c.id}">View</a>`}</td></tr>`;
+      }).join('') || `<tr><td colspan="7" class="muted">No claims found.</td></tr>`}</tbody>
+    </table></div></div>`,
+  };
+}
+
+export function newClaimPage() {
+  const members = S.members.filter((m) => m.active !== false).sort((a, b) => a.centerId.localeCompare(b.centerId) || a.fullName.localeCompare(b.fullName));
+  return {
+    title: 'Record a new claim',
+    html: `<div class="card narrow">
+      <p class="muted">Only welfare officials can record claims. The staff member's identity stays confidential; other staff will only see the type and amount.</p>
+      <form class="form" id="claimForm">
+        <label>Staff member
+          <input id="memberSearch" placeholder="Type a name, staff ID or center…" autocomplete="off">
+          <select name="member" required size="6">${members.map((m) => `<option value="${esc(m.id)}">${esc(m.centerId)} · ${esc(m.fullName)} (${esc(m.staffId)})</option>`).join('')}</select>
+        </label>
+        <label>Claim type <select name="type" required>${options(CLAIM_TYPES, '', 'Select…')}</select></label>
+        <label>Beneficiary / relationship <small>(confidential, e.g. "late mother")</small><input name="note"></label>
+        <label>Date of event <input type="date" name="eventDate" max="${todayISO()}"></label>
+        <label>Approved amount (${esc(S.pub.currency)}) <input type="number" step="0.01" min="0.01" name="amount" required></label>
+        <label>Officer notes <small>(confidential)</small><textarea name="notes" rows="3"></textarea></label>
+        <button class="btn" type="submit">Approve &amp; send to accountant</button>
+      </form></div>`,
+    bind(root) {
+      const s = $('#memberSearch', root), sel = $('select[name=member]', root);
+      s.addEventListener('input', () => { const t = s.value.toLowerCase(); [...sel.options].forEach((o) => { o.hidden = !!t && !o.text.toLowerCase().includes(t); }); });
+      onSubmit($('#claimForm', root), async (f) => {
+        const m = byId(S.members, f.get('member'));
+        if (!m) throw new Error('Choose the staff member making the claim.');
+        const type = f.get('type');
+        if (!CLAIM_TYPES.includes(type)) throw new Error('Choose a claim type.');
+        const amount = parseAmount(f.get('amount'), 'Approved amount');
+        const d = db();
+        const cref = doc(collection(d, 'claims'));
+        const year = new Date().getFullYear();
+        const ref = await runTransaction(d, async (tx) => {
+          const counterRef = doc(d, 'counters', `claims-${year}`);
+          const c = await tx.get(counterRef);
+          const n = (c.exists() ? c.data().n : 0) + 1;
+          const ref = `CLM-${year}-${String(n).padStart(4, '0')}`;
+          tx.set(counterRef, { n });
+          tx.set(cref, { ref, claimType: type, amountApproved: amount, status: 'awaiting_payment', createdAt: nowISO(), createdBy: { uid: S.user.uid, name: S.me.fullName } });
+          tx.set(doc(d, 'claimsPrivate', cref.id), {
+            memberKey: m.id, memberName: m.fullName, staffId: m.staffId, centerId: m.centerId, phone: m.phone || '',
+            beneficiaryNote: f.get('note').trim(), eventDate: f.get('eventDate') || '', notes: f.get('notes').trim(),
+          });
+          return ref;
+        });
+        await audit('claim.create', `Claim ${ref} (${type}) approved for ${amount}`);
+        toast(`Claim ${ref} recorded and sent to the accountant for payment.`);
+        go(`claims/${cref.id}`);
+      });
+    },
+  };
+}
+
+export function claimDetailPage({ id }) {
+  const c = byId(S.claims, id);
+  if (!c) return { title: 'Claim', html: '<div class="card empty"><p>Claim not found.</p><a href="#/claims">← All claims</a></div>' };
+  const conf = isOfficer();
+  const p = S.claimsPriv[id] || {};
+  const seePayment = conf || isAccountant();
+  return {
+    title: `Claim ${c.ref}`,
+    html: `<a href="#/claims" class="back">← All claims</a>
+    <div class="grid-2">
+      <section class="card"><div class="card-head"><h2>${esc(c.claimType)}</h2>${badge(c.status)}</div>
+        <dl class="kv">
+          <dt>Reference</dt><dd><code>${esc(c.ref)}</code></dd>
+          ${conf ? `<dt>Staff member 🔒</dt><dd>${esc(p.memberName)} · ${esc(p.staffId)} · ${esc(p.centerId)} ${esc(centerName(p.centerId))}</dd>
+            <dt>Phone 🔒</dt><dd>${esc(p.phone || '—')}</dd>
+            ${p.beneficiaryNote ? `<dt>Beneficiary 🔒</dt><dd>${esc(p.beneficiaryNote)}</dd>` : ''}
+            ${p.eventDate ? `<dt>Event date</dt><dd>${fmtDate(p.eventDate)}</dd>` : ''}
+            ${p.notes ? `<dt>Notes 🔒</dt><dd>${nl2br(p.notes)}</dd>` : ''}
+            <dt>Approved by</dt><dd>${esc(c.createdBy?.name)}</dd>` : '<dt>Beneficiary</dt><dd class="muted">Confidential</dd>'}
+          <dt>Approved on</dt><dd>${fmtDate(c.createdAt)}</dd>
+          <dt>Amount approved</dt><dd class="strong">${money(c.amountApproved)}</dd>
+          ${c.status === 'paid' ? `<dt>Amount paid</dt><dd class="strong">${money(c.amountPaid)}</dd><dt>Paid on</dt><dd>${fmtDate(c.paidOn)} · ${esc(c.paymentMethod)}</dd>
+            ${seePayment ? `<dt>Payment ref</dt><dd>${esc(c.paymentReference || '—')}</dd><dt>Paid by</dt><dd>${esc(c.paidBy?.name)}</dd>
+            <dt>Proof</dt><dd><a href="#" data-proof="${esc(c.proofId)}">📎 View proof</a></dd>` : ''}` : ''}
+        </dl>
+        ${conf && c.status === 'awaiting_payment' ? '<form id="cancelForm" data-confirm="Cancel this claim?" style="margin-top:1rem"><button class="btn btn-ghost btn-sm" type="submit">Cancel claim</button></form>' : ''}
+      </section>
+      ${isAccountant() && c.status === 'awaiting_payment' ? `<section class="card"><h2>Record payment</h2>
+        <p class="muted small">The welfare office will give you the payee details for ${esc(c.ref)}. Record the payment here with proof.</p>
+        <form class="form" id="payForm">
+          <label>Amount paid <input type="number" step="0.01" min="0.01" name="amount" value="${c.amountApproved}" required></label>
+          <label>Date paid <input type="date" name="paidOn" value="${todayISO()}" max="${todayISO()}" required></label>
+          <label>Method <select name="method" required>${options(PAYMENT_METHODS, 'Mobile Money')}</select></label>
+          <label>Transaction reference <input name="reference"></label>
+          <label>Proof of payment <input type="file" name="proof" accept="image/*,application/pdf" required></label>
+          <button class="btn" type="submit">Save payment</button>
+        </form></section>` : ''}
+    </div>`,
+    bind(root) {
+      const pf = $('#payForm', root);
+      if (pf) onSubmit(pf, async (f) => {
+        const amount = parseAmount(f.get('amount'), 'Amount paid');
+        const paidOn = f.get('paidOn');
+        if (!paidOn || paidOn > todayISO()) throw new Error('Payment date cannot be in the future.');
+        const proof = await readProof(f.get('proof'));
+        if (!proof) throw new Error('Please attach proof of payment.');
+        const d = db();
+        const pref = doc(collection(d, 'proofs'));
+        const b = writeBatch(d);
+        b.set(pref, { ...proof, kind: 'claim', centerId: S.me.centerId, uploadedBy: S.user.uid, at: nowISO() });
+        b.update(doc(d, 'claims', c.id), {
+          status: 'paid', amountPaid: amount, paidOn, paymentMethod: f.get('method'), paymentReference: f.get('reference').trim(),
+          proofId: pref.id, paidBy: { uid: S.user.uid, name: S.me.fullName }, paidAt: nowISO(),
+        });
+        await b.commit();
+        await audit('claim.pay', `Claim ${c.ref} paid: ${amount} via ${f.get('method')}`);
+        toast(`Payment for ${c.ref} recorded.`);
+      });
+      const cf = $('#cancelForm', root);
+      if (cf) onSubmit(cf, async () => {
+        await updateDoc(doc(db(), 'claims', c.id), { status: 'cancelled', cancelledAt: nowISO() });
+        await audit('claim.cancel', `Claim ${c.ref} cancelled`);
+        toast('Claim cancelled.', 'info');
+      });
+    },
+  };
+}
+
+// ============================================================================
+// Expenses
+// ============================================================================
+export function expensesPage({ q }) {
+  const year = q.get('year') || '', category = q.get('category') || '';
+  let items = [...S.expenses];
+  if (year) items = items.filter((x) => x.spentOn.startsWith(year));
+  if (category) items = items.filter((x) => x.category === category);
+  items.sort((a, b) => b.spentOn.localeCompare(a.spentOn));
+  const years = [...new Set([...S.expenses.map((x) => x.spentOn.slice(0, 4)), String(new Date().getFullYear())])].sort().reverse();
+  const byCat = groupSum(items, (x) => x.category, (x) => x.amount);
+  return {
+    title: 'Expenses',
+    html: `<p class="muted">Money the welfare officials spend from the fund — e.g. TnT presented at weddings and funerals, transport and bank charges. Every expense is visible to all members.</p>
+    <form class="toolbar filters" data-filter="expenses">
+      <select name="year">${options(years, year, 'All years')}</select>
+      <select name="category">${options(EXPENSE_CATEGORIES, category, 'All categories')}</select>
+      <button class="btn btn-ghost" type="submit">Filter</button>
+      ${isOfficer() ? '<a class="btn" href="#/expenses/new">➕ Add expense</a>' : ''}
+    </form>
+    <div class="grid-2">
+      <section class="card"><div class="stats single">${stat('Total spent', money(sumBy(items, (x) => x.amount)), `${items.length} expense(s)`, 'tone-primary')}</div>
+        ${hbars(byCat.map(([k, v]) => [k, v.amount]))}</section>
+      <section class="card"><div class="table-wrap"><table class="table">
+        <thead><tr><th>Date</th><th>Category</th><th>What for</th><th class="num">Amount</th><th>Receipt</th>${isAdmin() ? '<th></th>' : ''}</tr></thead>
+        <tbody>${items.map((x) => `<tr><td class="nowrap">${fmtDate(x.spentOn)}</td><td>${esc(x.category)}</td><td>${esc(x.description)}<div class="muted small">by ${esc(x.recordedBy?.name)}</div></td>
+          <td class="num">${money(x.amount)}</td><td>${x.proofId ? `<a href="#" data-proof="${esc(x.proofId)}">📎</a>` : ''}</td>
+          ${isAdmin() ? `<td><button class="btn btn-ghost btn-sm" data-del="${esc(x.id)}">Delete</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="6" class="muted">No expenses recorded.</td></tr>'}</tbody>
+      </table></div></section>
+    </div>`,
+    bind(root) {
+      $$('[data-del]', root).forEach((btn) => btn.addEventListener('click', async () => {
+        const x = byId(S.expenses, btn.dataset.del);
+        if (!x || !confirm(`Delete expense "${x.description}"?`)) return;
+        try {
+          const b = writeBatch(db());
+          b.delete(doc(db(), 'expenses', x.id));
+          if (x.proofId) b.delete(doc(db(), 'proofs', x.proofId));
+          await b.commit();
+          await audit('expense.delete', `Deleted expense ${x.category}: ${x.amount} – ${x.description.slice(0, 120)}`);
+          toast('Expense deleted.', 'info');
+        } catch (e) { toast(friendlyError(e), 'danger'); }
+      }));
+    },
+  };
+}
+
+export function newExpensePage() {
+  return {
+    title: 'Add expense',
+    html: `<div class="card narrow"><form class="form" id="expForm">
+      <label>Category <select name="category" required>${options(EXPENSE_CATEGORIES, '', 'Select…')}</select></label>
+      <label>What was it for? <input name="description" maxlength="255" required placeholder="e.g. TnT at wedding of a C04 staff member"></label>
+      <label>Amount (${esc(S.pub.currency)}) <input type="number" step="0.01" min="0.01" name="amount" required></label>
+      <label>Date <input type="date" name="spentOn" value="${todayISO()}" max="${todayISO()}" required></label>
+      <label>Receipt / proof <small>(optional, visible to all members)</small><input type="file" name="receipt" accept="image/*,application/pdf"></label>
+      <button class="btn" type="submit">Save expense</button></form></div>`,
+    bind(root) {
+      onSubmit($('#expForm', root), async (f) => {
+        if (!EXPENSE_CATEGORIES.includes(f.get('category'))) throw new Error('Choose a category.');
+        const description = f.get('description').trim();
+        if (!description) throw new Error('Describe what the money was used for.');
+        const amount = parseAmount(f.get('amount'));
+        const spentOn = f.get('spentOn');
+        if (!spentOn || spentOn > todayISO()) throw new Error('Date cannot be in the future.');
+        const proof = await readProof(f.get('receipt'));
+        const d = db();
+        const b = writeBatch(d);
+        let proofId = null;
+        if (proof) {
+          const pref = doc(collection(d, 'proofs'));
+          b.set(pref, { ...proof, kind: 'expense', centerId: S.me.centerId, uploadedBy: S.user.uid, at: nowISO() });
+          proofId = pref.id;
+        }
+        b.set(doc(collection(d, 'expenses')), {
+          category: f.get('category'), description: description.slice(0, 255), amount, spentOn, proofId,
+          recordedBy: { uid: S.user.uid, name: S.me.fullName }, createdAt: nowISO(),
+        });
+        await b.commit();
+        await audit('expense.create', `Expense ${f.get('category')}: ${amount} – ${description.slice(0, 120)}`);
+        toast('Expense recorded.');
+        go('expenses');
+      });
+    },
+  };
+}
+
+// ============================================================================
+// Reports
+// ============================================================================
+const reportTabs = (active) => `<div class="tabs no-print"><a href="#/reports" class="${active === 'm' ? 'active' : ''}">Monthly report</a><a href="#/reports/annual" class="${active === 'a' ? 'active' : ''}">Annual report</a></div>`;
+
+function downloadCSV(name, rows) {
+  const csv = rows.map((r) => r.map((v) => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }).join(',')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' }));
+  a.download = name;
+  a.click();
+}
+
+export function monthlyReportPage({ q }) {
+  let period = q.get('period') || shiftPeriod(currentPeriod(), -1);
+  if (!/^\d{4}-\d{2}$/.test(period)) period = shiftPeriod(currentPeriod(), -1);
+  const r = monthReport(period);
+  const missing = r.centers.filter((x) => x.status === 'missing');
+  const claimsCount = r.claimsByType.reduce((a, [, v]) => a + v.count, 0);
+  return {
+    title: 'Reports',
+    html: `${reportTabs('m')}
+    <div class="toolbar no-print">
+      <a class="btn btn-ghost" href="#/reports?period=${shiftPeriod(period, -1)}">← ${esc(periodLabel(shiftPeriod(period, -1)))}</a>
+      <form data-filter="reports" class="inline"><input type="month" name="period" value="${period}" data-autosubmit></form>
+      <a class="btn btn-ghost" href="#/reports?period=${shiftPeriod(period, 1)}">${esc(periodLabel(shiftPeriod(period, 1)))} →</a>
+      <span class="spacer"></span>
+      <button class="btn btn-ghost" id="csvBtn">⬇ CSV</button><button class="btn btn-ghost" onclick="window.print()">🖨️ Print / PDF</button>
+    </div>
+    <div class="report">
+      <div class="report-head"><h1>${esc(S.pub.orgName)}</h1><h2>Monthly Welfare Report — ${esc(periodLabel(period))}</h2>
+        <p class="muted small">Generated automatically on ${fmtDate(todayISO())} from the records in the system.</p></div>
+      <div class="stats">
+        ${stat('Opening balance', money(r.opening))}
+        ${stat('Income (verified)', money(r.income), 'payments received this month', 'tone-good')}
+        ${stat('Paid out', money(r.claimsPaid + r.expenses), `claims ${money(r.claimsPaid)} · expenses ${money(r.expenses)}`, 'tone-bad')}
+        ${stat('Closing balance', money(r.closing), '', 'tone-primary')}
+      </div>
+      <section class="card"><h2>Summary</h2><p>
+        In ${esc(periodLabel(period))}, <b>${r.paidCenters} of ${r.centers.length}</b> centers recorded their welfare payment for the month,
+        totalling <b>${money(r.contributed)}</b> against an expected <b>${money(r.expected)}</b> (${r.rate.toFixed(1)}% collection rate).
+        The fund received <b>${money(r.income)}</b> in verified payments, paid out <b>${claimsCount}</b> claim(s) worth <b>${money(r.claimsPaid)}</b>
+        and spent <b>${money(r.expenses)}</b> on expenses. The fund closed the month at <b>${money(r.closing)}</b>.
+        ${missing.length ? `Centers yet to pay: ${missing.map((m) => esc(m.center.id)).join(', ')}.` : ''}</p></section>
+      <section class="card"><h2>Contributions by center</h2><div class="table-wrap"><table class="table">
+        <thead><tr><th>Center</th><th class="num">Active staff</th><th class="num">Expected</th><th class="num">Paid</th><th class="num">Variance</th><th>Status</th></tr></thead>
+        <tbody>${r.centers.map((x) => `<tr><td><b>${esc(x.center.id)}</b> ${esc(x.center.name)}</td><td class="num">${x.staff}</td><td class="num">${money(x.expected)}</td>
+          <td class="num">${money(x.paid)}</td><td class="num ${x.variance < 0 ? 'neg' : ''}">${money(x.variance)}</td><td>${badge(x.status)}</td></tr>`).join('')}</tbody>
+        <tfoot><tr><th>Total</th><th class="num">${r.centers.reduce((a, x) => a + x.staff, 0)}</th><th class="num">${money(r.expected)}</th><th class="num">${money(r.contributed)}</th>
+          <th class="num">${money(r.contributed - r.expected)}</th><th></th></tr></tfoot></table></div></section>
+      <div class="grid-2">
+        <section class="card"><h2>Claims paid <span class="muted small">(beneficiaries confidential)</span></h2><table class="table compact">
+          <thead><tr><th>Type</th><th class="num">No.</th><th class="num">Amount</th></tr></thead>
+          <tbody>${r.claimsByType.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v.count}</td><td class="num">${money(v.amount)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No claims paid this month.</td></tr>'}</tbody></table></section>
+        <section class="card"><h2>Expenses</h2><table class="table compact">
+          <thead><tr><th>Category</th><th class="num">No.</th><th class="num">Amount</th></tr></thead>
+          <tbody>${r.expensesByCat.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v.count}</td><td class="num">${money(v.amount)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No expenses this month.</td></tr>'}</tbody></table></section>
+      </div>
+    </div>`,
+    bind(root) {
+      $('#csvBtn', root).onclick = () => {
+        const rows = [[`Welfare report – ${periodLabel(period)}`], [],
+          ['Opening balance', r.opening.toFixed(2)], ['Verified income', r.income.toFixed(2)], ['Claims paid', r.claimsPaid.toFixed(2)],
+          ['Expenses', r.expenses.toFixed(2)], ['Closing balance', r.closing.toFixed(2)], [],
+          ['Center code', 'Center', 'Active staff', 'Expected', 'Paid', 'Variance', 'Status'],
+          ...r.centers.map((x) => [x.center.id, x.center.name, x.staff, x.expected.toFixed(2), x.paid.toFixed(2), x.variance.toFixed(2), x.status]), [],
+          ['Claims paid by type (beneficiaries confidential)', 'Count', 'Amount'], ...r.claimsByType.map(([k, v]) => [k, v.count, v.amount.toFixed(2)]), [],
+          ['Expenses by category', 'Count', 'Amount'], ...r.expensesByCat.map(([k, v]) => [k, v.count, v.amount.toFixed(2)])];
+        downloadCSV(`welfare-report-${period}.csv`, rows);
+      };
+    },
+  };
+}
+
+export function annualReportPage({ q }) {
+  const year = Number(q.get('year')) || new Date().getFullYear();
+  const trend = yearTrend(year);
+  const open = balanceAt(`${year}-01-01`);
+  const tot = { income: sumBy(trend, (t) => t.income), claims: sumBy(trend, (t) => t.claims), expenses: sumBy(trend, (t) => t.expenses) };
+  const close = (cents(open) + cents(tot.income) - cents(tot.claims) - cents(tot.expenses)) / 100;
+  const { rows } = complianceMatrix(year);
+  const ranking = [...rows].sort((a, b) => b.score - a.score || a.center.id.localeCompare(b.center.id));
+  return {
+    title: 'Reports',
+    html: `${reportTabs('a')}
+    <div class="toolbar no-print"><a class="btn btn-ghost" href="#/reports/annual?year=${year - 1}">← ${year - 1}</a><b>${year}</b>
+      <a class="btn btn-ghost" href="#/reports/annual?year=${year + 1}">${year + 1} →</a><span class="spacer"></span><button class="btn btn-ghost" onclick="window.print()">🖨️ Print / PDF</button></div>
+    <div class="report">
+      <div class="report-head"><h1>${esc(S.pub.orgName)}</h1><h2>Annual Welfare Report — ${year}</h2><p class="muted small">Generated automatically on ${fmtDate(todayISO())}.</p></div>
+      <div class="stats">${stat('Opening balance (1 Jan)', money(open))}${stat('Total income', money(tot.income), '', 'tone-good')}
+        ${stat('Claims paid', money(tot.claims), '', 'tone-bad')}${stat('Expenses', money(tot.expenses), '', 'tone-bad')}${stat('Closing balance', money(close), '', 'tone-primary')}</div>
+      <section class="card"><h2>Month by month</h2>${trendChart(trend)}
+        <div class="table-wrap"><table class="table compact"><thead><tr><th>Month</th><th class="num">Income</th><th class="num">Claims</th><th class="num">Expenses</th><th class="num">Net</th></tr></thead>
+        <tbody>${trend.map((t) => { const net = (cents(t.income) - cents(t.claims) - cents(t.expenses)) / 100; return `<tr><td>${esc(periodLabel(t.period))}</td><td class="num">${money(t.income)}</td>
+          <td class="num">${money(t.claims)}</td><td class="num">${money(t.expenses)}</td><td class="num ${net < 0 ? 'neg' : ''}">${money(net)}</td></tr>`; }).join('')}</tbody></table></div></section>
+      <section class="card"><h2>Center payment ranking</h2><p class="muted small">Number of months with a verified payment.</p>
+        ${hbars(ranking.map((r) => [`<b>${esc(r.center.id)}</b> ${esc(r.center.name)}`, r.dueMonths ? (r.score / r.dueMonths) * 100 : 0, null, `${r.score}/${r.dueMonths}`]), undefined, (k) => k)}</section>
+    </div>`,
+  };
+}
+
+// ============================================================================
+// Constitution
+// ============================================================================
+export function constitutionPage() {
+  const arts = S.constitution;
+  const last = arts.map((a) => a.updatedAt || '').sort().pop();
+  return {
+    title: 'Constitution',
+    live: false,
+    html: `<div class="toolbar no-print"><input type="search" id="cSearch" placeholder="Search the constitution…"><span class="spacer"></span>
+      <button class="btn btn-ghost" onclick="window.print()">🖨️ Print</button>${isAdmin() ? '<a class="btn" href="#/constitution/edit">✏️ Edit</a>' : ''}</div>
+    <div class="constitution">
+      <nav class="toc no-print"><div class="nav-label">Contents</div>${arts.map((a) => `<a href="#" data-jump="${esc(a.id)}"><span class="muted">${esc(a.number)}</span> ${esc(a.title)}</a>`).join('')}</nav>
+      <article class="card doc">
+        <header class="doc-head"><div class="seal">📜</div><h1>The Constitution of the<br>${esc(S.pub.orgName)}</h1>${last ? `<p class="muted small">Last updated ${fmtDate(last)}</p>` : ''}</header>
+        <p id="noHits" class="muted" hidden>No article matches your search.</p>
+        ${arts.map((a) => `<section class="article" id="art-${esc(a.id)}"><h2><span class="art-no">${esc(a.number)}</span> ${esc(a.title)}</h2><div class="art-body">${formatArticle(a.body)}</div></section>`).join('')
+          || '<p class="muted">No constitution has been added yet.</p>'}
+      </article>
+    </div>`,
+    bind(root) {
+      const box = $('#cSearch', root);
+      box.addEventListener('input', () => {
+        const t = box.value.trim().toLowerCase(); let hits = 0;
+        $$('.article', root).forEach((s) => { const show = !t || s.textContent.toLowerCase().includes(t); s.hidden = !show; if (show) hits++; });
+        $('#noHits', root).hidden = hits > 0;
+      });
+      $$('[data-jump]', root).forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); $(`#art-${a.dataset.jump}`, root)?.scrollIntoView({ behavior: 'smooth' }); }));
+    },
+  };
+}
+
+export function editConstitutionPage() {
+  const card = (a = {}) => `<div class="card art-edit" data-id="${esc(a.id || '')}">
+    <div class="row"><label class="w-sm">Number <input name="number" value="${esc(a.number || '')}" placeholder="Article 14"></label><label class="grow">Title <input name="title" value="${esc(a.title || '')}" required></label></div>
+    <label>Text <textarea name="body" rows="7">${esc(a.body || '')}</textarea></label>
+    <div class="btn-row"><button type="button" class="btn btn-ghost btn-sm" data-up>↑ Move up</button><button type="button" class="btn btn-ghost btn-sm" data-remove>🗑 Remove</button></div></div>`;
+  return {
+    title: 'Edit constitution',
+    html: `<div class="alert alert-info">Formatting: leave a blank line between paragraphs, start a line with <code>- </code> for a bullet point, and start a clause with its number (e.g. <code>4.2 The accountant…</code>).</div>
+    <form class="form" id="constForm"><div id="articles">${S.constitution.map(card).join('')}</div>
+      <div class="btn-row"><button type="button" class="btn btn-ghost" id="addArt">➕ Add article</button><button class="btn" type="submit">Save constitution</button><a class="btn btn-ghost" href="#/constitution">Cancel</a></div></form>`,
+    bind(root) {
+      const list = $('#articles', root);
+      const removed = new Set();
+      list.addEventListener('click', (e) => {
+        const c = e.target.closest('.art-edit');
+        if (e.target.hasAttribute('data-remove') && confirm('Remove this article?')) { if (c.dataset.id) removed.add(c.dataset.id); c.remove(); }
+        if (e.target.hasAttribute('data-up') && c.previousElementSibling) list.insertBefore(c, c.previousElementSibling);
+      });
+      $('#addArt', root).onclick = () => { list.insertAdjacentHTML('beforeend', card()); list.lastElementChild.scrollIntoView({ behavior: 'smooth' }); };
+      onSubmit($('#constForm', root), async () => {
+        const d = db();
+        const b = writeBatch(d);
+        removed.forEach((id) => b.delete(doc(d, 'constitution', id)));
+        $$('.art-edit', list).forEach((c, i) => {
+          const data = { number: $('[name=number]', c).value.trim() || `Article ${i}`, title: $('[name=title]', c).value.trim(), body: $('[name=body]', c).value, position: i, updatedAt: nowISO() };
+          b.set(c.dataset.id ? doc(d, 'constitution', c.dataset.id) : doc(collection(d, 'constitution')), data);
+        });
+        await b.commit();
+        await audit('constitution.edit', 'Constitution updated');
+        toast('Constitution saved.');
+        go('constitution');
+      });
+    },
+  };
+}
+
+// ============================================================================
+// Notices
+// ============================================================================
+export function noticesPage() {
+  const items = [...S.notices].sort((a, b) => (b.pinned - a.pinned) || b.createdAt.localeCompare(a.createdAt));
+  return {
+    title: 'Notice board',
+    html: `${isOfficer() ? `<details class="card" ${items.length ? '' : 'open'}><summary><b>➕ Post a notice</b></summary>
+      <form class="form" id="noticeForm" style="margin-top:.75rem"><label>Title <input name="title" required maxlength="200"></label>
+      <label>Message <textarea name="body" rows="4" required></textarea></label><label class="check"><input type="checkbox" name="pinned"> Pin to top</label>
+      <button class="btn" type="submit">Post notice</button></form></details>` : ''}
+    ${items.map((n) => `<article class="card notice ${n.pinned ? 'pinned' : ''}"><h3>${n.pinned ? '📌 ' : ''}${esc(n.title)}</h3><p>${nl2br(n.body)}</p>
+      <div class="row-between"><span class="muted small">${fmtDate(n.createdAt)} · ${esc(n.createdBy?.name)}</span>
+      ${isOfficer() ? `<button class="btn btn-ghost btn-sm" data-del="${esc(n.id)}">Remove</button>` : ''}</div></article>`).join('') || '<div class="card empty"><p class="muted">No notices yet.</p></div>'}`,
+    bind(root) {
+      const f = $('#noticeForm', root);
+      if (f) onSubmit(f, async (fd) => {
+        await addDoc(collection(db(), 'notices'), { title: fd.get('title').trim().slice(0, 200), body: fd.get('body').trim(), pinned: !!fd.get('pinned'), createdAt: nowISO(), createdBy: { uid: S.user.uid, name: S.me.fullName } });
+        await audit('notice.create', `Notice posted: ${fd.get('title').slice(0, 150)}`);
+        toast('Notice posted.');
+      });
+      $$('[data-del]', root).forEach((b) => b.addEventListener('click', async () => {
+        if (!confirm('Remove this notice?')) return;
+        try { await deleteDoc(doc(db(), 'notices', b.dataset.del)); await audit('notice.delete', 'Notice removed'); } catch (e) { toast(friendlyError(e), 'danger'); }
+      }));
+    },
+  };
+}
+
+// ============================================================================
+// Audit trail
+// ============================================================================
+export async function auditPage() {
+  const snap = await getDocs(query(collection(db(), 'audit'), orderBy('at', 'desc'), limit(300)));
+  const logs = snap.docs.map((d) => d.data());
+  return {
+    title: 'Audit trail',
+    html: `<p class="muted">A permanent record of who did what in the system (latest 300 entries). Entries cannot be edited or deleted.</p>
+    <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Details</th></tr></thead>
+      <tbody>${logs.map((l) => `<tr><td class="nowrap">${fmtDateTime(l.at)}</td><td>${esc(l.name)} <span class="muted small">${esc(l.centerId)}</span></td><td><code>${esc(l.action)}</code></td><td>${esc(l.summary)}</td></tr>`).join('')
+        || '<tr><td colspan="4" class="muted">Nothing yet.</td></tr>'}</tbody></table></div></div>`,
+  };
+}
+
+// ============================================================================
+// Staff
+// ============================================================================
+function showTempPassword(member, temp) {
+  modal(`<h2>Login details for ${esc(member.fullName)}</h2>
+    <p>Share these privately. They will be asked to choose their own password at first login.</p>
+    <dl class="kv"><dt>Center ID</dt><dd><b>${esc(member.centerId)}</b></dd><dt>Staff ID</dt><dd><b>${esc(member.staffId)}</b></dd>
+    <dt>Temporary password</dt><dd class="temp-pass"><code>${esc(temp)}</code></dd></dl>`);
+}
+
+export function staffPage({ q }) {
+  const center = isAccountant() ? S.me.centerId : (q.get('center') || '');
+  const search = (q.get('q') || '').toLowerCase();
+  let users = [...S.members];
+  if (center) users = users.filter((m) => m.centerId === center);
+  if (search) users = users.filter((m) => m.fullName.toLowerCase().includes(search) || m.staffId.toLowerCase().includes(search));
+  users.sort((a, b) => a.centerId.localeCompare(b.centerId) || a.fullName.localeCompare(b.fullName));
+  const canManage = (m) => isAdmin() || (isAccountant() && m.centerId === S.me.centerId && m.role === 'member');
+  return {
+    title: 'Staff',
+    html: `<form class="toolbar filters" data-filter="staff">
+      ${isAccountant() ? `<b>${esc(S.me.centerId)} — ${esc(centerName(S.me.centerId))}</b>` : `<select name="center">${options(S.centers.map((c) => [c.id, `${c.id} — ${c.name}`]), center, 'All centers')}</select>`}
+      <input type="search" name="q" value="${esc(q.get('q') || '')}" placeholder="Name or staff ID"><button class="btn btn-ghost" type="submit">Search</button><span class="spacer"></span>
+      ${isAdmin() || isAccountant() ? '<a class="btn" href="#/staff/new">➕ Add staff</a>' : ''}${isAdmin() ? '<a class="btn btn-ghost" href="#/staff/import">⬆ Import CSV</a>' : ''}
+    </form>
+    <p class="muted small">${users.filter((u) => u.active !== false).length} active staff shown.</p>
+    <div class="card"><div class="table-wrap"><table class="table">
+      <thead><tr><th>Center</th><th>Staff ID</th><th>Name</th><th>Role</th><th class="num">Total contributed</th><th>Status</th><th></th></tr></thead>
+      <tbody>${users.map((m) => `<tr class="${m.active === false ? 'inactive' : ''}"><td>${esc(m.centerId)}</td><td><code>${esc(m.staffId)}</code></td>
+        <td>${esc(m.fullName)}<div class="muted small">${esc(m.phone)}</div></td><td>${esc(ROLES[m.role])}</td><td class="num">${money(memberTotal(m.id))}</td>
+        <td>${m.active === false ? 'Inactive' : 'Active'}</td>
+        <td class="nowrap">${canManage(m) ? `<a href="#/staff/${esc(m.id)}">Edit</a> <button class="link" data-reset="${esc(m.id)}">Reset password</button>` : ''}</td></tr>`).join('')
+        || '<tr><td colspan="7" class="muted">No staff found.</td></tr>'}</tbody></table></div></div>`,
+    bind(root) {
+      $$('[data-reset]', root).forEach((b) => b.addEventListener('click', async () => {
+        const m = byId(S.members, b.dataset.reset);
+        if (m.uid === S.user.uid) return toast('Use "Change password" in the top-right menu to change your own password.', 'info');
+        if (!confirm(`Reset password for ${m.fullName}?`)) return;
+        b.disabled = true;
+        try { showTempPassword(m, await resetStaffPassword(m)); } catch (e) { toast(friendlyError(e), 'danger'); } finally { b.disabled = false; }
+      }));
+    },
+  };
+}
+
+export function editStaffPage({ id }) {
+  const m = id ? byId(S.members, id) : null;
+  if (id && !m) return { title: 'Staff', html: '<div class="card empty"><p>Staff member not found.</p></div>' };
+  if (m && !(isAdmin() || (m.centerId === S.me.centerId && m.role === 'member'))) return { title: 'Staff', html: '<div class="card empty"><p>You cannot edit this person.</p></div>' };
+  const centerId = m?.centerId || S.me.centerId;
+  return {
+    title: m ? 'Edit staff member' : 'Add staff member',
+    html: `<div class="card narrow"><form class="form" id="staffForm">
+      ${isAdmin() && !m ? `<label>Center <select name="center" required>${options(S.centers.map((c) => [c.id, `${c.id} — ${c.name}`]), centerId)}</select></label>`
+        : `<p class="muted">Center: <b>${esc(centerId)} — ${esc(centerName(centerId))}</b></p>`}
+      <label>Staff ID ${m ? '<small>(cannot be changed)</small>' : ''}<input name="staffId" value="${esc(m?.staffId || '')}" ${m ? 'disabled' : 'required'} autocapitalize="characters"></label>
+      <label>Full name <input name="fullName" value="${esc(m?.fullName || '')}" required></label>
+      <label>Phone <input name="phone" value="${esc(m?.phone || '')}" inputmode="tel"></label>
+      ${isAdmin() ? `<label>Role <select name="role">${options(Object.entries(ROLES), m?.role || 'member')}</select></label>
+        <p class="muted small"><b>Center Accountant</b>: records the center's monthly payment and pays approved claims. <b>Welfare Official</b>: records claims, sees beneficiaries, verifies payments, adds expenses. <b>Administrator</b>: manages staff, centers, settings and the constitution.</p>` : ''}
+      <label class="check"><input type="checkbox" name="active" ${!m || m.active !== false ? 'checked' : ''}> Active member</label>
+      <div class="btn-row"><button class="btn" type="submit">Save</button><a class="btn btn-ghost" href="#/staff">Cancel</a></div>
+      ${m ? '' : '<p class="muted small">A temporary password will be shown after saving. The staff member must change it at first login.</p>'}
+    </form></div>`,
+    bind(root) {
+      onSubmit($('#staffForm', root), async (f) => {
+        const role = isAdmin() ? f.get('role') : 'member';
+        const active = !!f.get('active');
+        const fullName = f.get('fullName').trim();
+        if (!m) {
+          const data = { centerId: isAdmin() ? f.get('center') : S.me.centerId, staffId: f.get('staffId'), fullName, phone: f.get('phone').trim(), role, active };
+          const temp = await createStaffAccount(data);
+          showTempPassword({ ...data, staffId: data.staffId.trim().toUpperCase() }, temp);
+          go('staff');
+          return;
+        }
+        if (m.uid === S.user.uid && (role !== m.role || !active)) throw new Error('You cannot change your own role or deactivate yourself.');
+        const d = db();
+        const b = writeBatch(d);
+        b.update(doc(d, 'members', m.id), { fullName, phone: f.get('phone').trim(), role, active });
+        const u = await getDoc(doc(d, 'users', m.uid));
+        if (u.exists()) b.update(doc(d, 'users', m.uid), { fullName, role, active });
+        await b.commit();
+        if ((m.active !== false) !== active) await recountStaff(m.centerId);
+        await audit('staff.save', `Staff ${m.staffId} (${fullName}) saved as ${ROLES[role]}${active ? '' : ' (inactive)'}`);
+        toast('Staff details saved.');
+        go('staff');
+      });
+    },
+  };
+}
+
+function parseCSV(text) {
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"' && text[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+    else cur += ch;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows.filter((r) => r.some((c) => c.trim()));
+}
+
+export function importStaffPage() {
+  return {
+    title: 'Import staff',
+    html: `<div class="card narrow"><p>Upload a CSV (you can save one from Excel or Google Sheets) with a header row:<br><code>center_code,staff_id,full_name,phone,role</code><br>
+      <code>role</code> is optional: member, accountant, welfare_officer or admin.</p>
+      <pre class="code">center_code,staff_id,full_name,phone,role
+C01,S0101,Ama Mensah,0241234567,accountant
+C01,S0102,Kofi Owusu,0207654321,member</pre>
+      <form class="form" id="importForm"><input type="file" name="csv" accept=".csv,text/csv" required><button class="btn" type="submit">Import</button></form></div>
+    <div id="importResult"></div>`,
+    bind(root) {
+      onSubmit($('#importForm', root), async (f) => {
+        const rows = parseCSV(await f.get('csv').text());
+        const header = (rows.shift() || []).map((h) => h.trim().toLowerCase());
+        const col = (r, name) => (r[header.indexOf(name)] || '').trim();
+        if (!header.includes('center_code') || !header.includes('staff_id') || !header.includes('full_name')) throw new Error('The CSV must have center_code, staff_id and full_name columns.');
+        const out = $('#importResult', root);
+        const created = [], skipped = [];
+        const touched = new Set();
+        for (const [i, r] of rows.entries()) {
+          const data = { centerId: col(r, 'center_code').toUpperCase(), staffId: col(r, 'staff_id'), fullName: col(r, 'full_name'), phone: col(r, 'phone'), role: col(r, 'role') || 'member' };
+          out.innerHTML = `<div class="alert alert-info">Creating accounts… ${i + 1} of ${rows.length}</div>`;
+          try {
+            if (!byId(S.centers, data.centerId)) throw new Error(`unknown center ${data.centerId}`);
+            const temp = await createStaffAccount(data, { recount: false });
+            created.push({ ...data, staffId: data.staffId.toUpperCase(), temp });
+            touched.add(data.centerId);
+          } catch (e) { skipped.push(`Row ${i + 2}: ${friendlyError(e)}`); }
+        }
+        for (const c of touched) await recountStaff(c);
+        out.innerHTML = `<div class="card"><h2>Imported ${created.length} staff${skipped.length ? `, ${skipped.length} skipped` : ''}</h2>
+          ${skipped.length ? `<div class="alert alert-warning">${skipped.map(esc).join('<br>')}</div>` : ''}
+          ${created.length ? `<p>Share these temporary passwords privately. <button class="btn btn-ghost btn-sm" id="dlPw">⬇ Download as CSV</button></p>
+          <table class="table compact"><thead><tr><th>Center</th><th>Staff ID</th><th>Name</th><th>Temporary password</th></tr></thead>
+          <tbody>${created.map((c) => `<tr><td>${esc(c.centerId)}</td><td>${esc(c.staffId)}</td><td>${esc(c.fullName)}</td><td><code>${esc(c.temp)}</code></td></tr>`).join('')}</tbody></table>` : ''}</div>`;
+        const dl = $('#dlPw', out);
+        if (dl) dl.onclick = () => downloadCSV('new-staff-logins.csv', [['center_code', 'staff_id', 'full_name', 'temporary_password'], ...created.map((c) => [c.centerId, c.staffId, c.fullName, c.temp])]);
+      });
+    },
+  };
+}
+
+// ============================================================================
+// Centers & settings (admin)
+// ============================================================================
+export function centersPage() {
+  const row = (c) => `<tr data-id="${esc(c?.id || '')}">
+    <td>${c ? `<b>${esc(c.id)}</b>` : '<input name="code" placeholder="C15" class="w-sm">'}</td>
+    <td><input name="name" value="${esc(c?.name || '')}" placeholder="Center name"></td><td><input name="location" value="${esc(c?.location || '')}"></td>
+    <td><input type="checkbox" name="active" ${!c || c.active !== false ? 'checked' : ''}></td><td class="num">${c ? (c.staffCount || 0) : ''}</td>
+    <td><button class="btn btn-sm" data-save>${c ? 'Save' : 'Add'}</button></td></tr>`;
+  return {
+    title: 'Centers',
+    html: `<p class="muted">Staff log in with the Center ID shown here. Rename the centers to match your organisation. (Center IDs cannot be changed after staff are added.)</p>
+    <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Center ID</th><th>Name</th><th>Location</th><th>Active</th><th class="num">Staff</th><th></th></tr></thead>
+      <tbody>${S.centers.map(row).join('')}${row(null)}</tbody></table></div></div>`,
+    bind(root) {
+      $$('[data-save]', root).forEach((btn) => btn.addEventListener('click', async () => {
+        const tr = btn.closest('tr');
+        const get = (n) => $(`[name=${n}]`, tr);
+        btn.disabled = true;
+        try {
+          const id = tr.dataset.id || get('code').value.trim().toUpperCase();
+          if (!/^[A-Z0-9-]+$/.test(id)) throw new Error('Center ID can only contain letters, numbers and dashes.');
+          const name = get('name').value.trim();
+          if (!name) throw new Error('Center name is required.');
+          if (!tr.dataset.id && byId(S.centers, id)) throw new Error('That Center ID is already used.');
+          const data = { name, location: get('location').value.trim(), active: get('active').checked };
+          if (tr.dataset.id) await updateDoc(doc(db(), 'centers', id), data);
+          else await setDoc(doc(db(), 'centers', id), { ...data, staffCount: 0 });
+          await audit('center.save', `Center ${id} – ${name} saved`);
+          toast('Center saved.');
+          render();
+        } catch (e) { toast(friendlyError(e), 'danger'); } finally { btn.disabled = false; }
+      }));
+    },
+  };
+}
+
+export function settingsPage() {
+  return {
+    title: 'Settings',
+    html: `<div class="card narrow"><form class="form" id="settingsForm">
+      <label>Association name <input name="org" value="${esc(S.pub.orgName)}" required></label>
+      <label>Currency symbol <input name="currency" value="${esc(S.pub.currency)}" required></label>
+      <label>Monthly contribution per staff <input type="number" step="0.01" min="0.01" name="due" value="${esc(S.fin.monthlyDue)}" required></label>
+      <label>Opening balance <small>(money in the fund before using this system)</small><input type="number" step="0.01" min="0" name="opening" value="${esc(S.fin.openingBalance)}"></label>
+      <button class="btn" type="submit">Save settings</button></form></div>
+    <div class="card narrow"><h2>Backup</h2>
+      <p class="muted">Download all records (staff, payments, claims including confidential details, expenses, constitution, notices) as one file. Keep it somewhere safe, e.g. Google Drive. Proof photos are not included.</p>
+      <button class="btn btn-ghost" id="backupBtn">⬇ Download backup</button></div>`,
+    bind(root) {
+      $('#backupBtn', root).onclick = () => {
+        const data = { exportedAt: nowISO(), public: S.pub, finance: S.fin, centers: S.centers, members: S.members, remittances: S.remittances,
+          claims: S.claims, claimsPrivate: S.claimsPriv, expenses: S.expenses, constitution: S.constitution, notices: S.notices };
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+        a.download = `welfare-backup-${todayISO()}.json`;
+        a.click();
+        audit('backup', 'Backup downloaded');
+      };
+      onSubmit($('#settingsForm', root), async (f) => {
+        const due = parseAmount(f.get('due'), 'Monthly contribution');
+        const opening = parseAmount(f.get('opening') || 0, 'Opening balance', true);
+        const b = writeBatch(db());
+        b.update(doc(db(), 'config', 'public'), { orgName: f.get('org').trim(), currency: f.get('currency').trim() });
+        b.update(doc(db(), 'config', 'finance'), { monthlyDue: due, openingBalance: opening });
+        await b.commit();
+        await audit('settings.save', `Settings updated (monthly due ${due}, opening balance ${opening})`);
+        toast('Settings saved.');
+      });
+    },
+  };
+}

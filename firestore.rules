@@ -1,0 +1,154 @@
+rules_version = '2';
+
+// Security rules for the Staff Welfare Portal.
+// Roles live in users/{uid}.role:  member | accountant | welfare_officer | admin
+// Paste this whole file into Firebase console > Firestore Database > Rules > Publish.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------- helpers
+    function userDoc() { return /databases/$(database)/documents/users/$(request.auth.uid); }
+    function hasProfile() { return request.auth != null && exists(userDoc()); }
+    function me() { return get(userDoc()).data; }
+    function active() { return hasProfile() && me().active == true; }
+    function role() { return me().role; }
+    function isAdmin() { return active() && role() == 'admin'; }
+    function isOfficer() { return active() && (role() == 'welfare_officer' || role() == 'admin'); }
+    function isAccountant() { return active() && role() == 'accountant'; }
+    function myCenter() { return me().centerId; }
+    function setupOpen() {
+      return request.auth != null && !exists(/databases/$(database)/documents/config/public);
+    }
+    function incoming() { return request.resource.data; }
+    function onlyChanges(keys) { return incoming().diff(resource.data).affectedKeys().hasOnly(keys); }
+    function validRole(r) { return r in ['member', 'accountant', 'welfare_officer', 'admin']; }
+
+    // ---------------------------------------------------------------- config
+    match /config/public {            // org name & currency, shown on the login page
+      allow get: if true;
+      allow write: if isAdmin() || setupOpen();
+    }
+    match /config/finance {           // monthly due, opening balance
+      allow read: if active();
+      allow write: if isAdmin() || setupOpen();
+    }
+    match /counters/{id} {            // claim reference numbers
+      allow read, write: if isOfficer();
+    }
+
+    // ---------------------------------------------------------------- centers
+    match /centers/{code} {
+      allow read: if true;            // needed for the login dropdown
+      allow create, delete: if isAdmin() || setupOpen();
+      allow update: if isAdmin() || setupOpen()
+        || (isAccountant() && code == myCenter() && onlyChanges(['staffCount']));
+    }
+
+    // ---------------------------------------------------------------- people
+    // logins/{CENTER_STAFF} -> the hidden e-mail used by Firebase Auth for that staff member.
+    match /logins/{key} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isAdmin() || setupOpen()
+        || (isAccountant() && incoming().centerId == myCenter()
+            && (resource == null || resource.data.centerId == myCenter()));
+      allow delete: if isAdmin();
+    }
+
+    match /users/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow read: if isOfficer() || (isAccountant() && resource.data.centerId == myCenter());
+      allow create: if (setupOpen() && uid == request.auth.uid && incoming().role == 'admin')
+        || (isAdmin() && validRole(incoming().role))
+        || (isAccountant() && incoming().centerId == myCenter() && incoming().role == 'member');
+      allow update: if (isAdmin() && validRole(incoming().role))
+        || (isAccountant() && resource.data.centerId == myCenter() && resource.data.role == 'member'
+            && incoming().centerId == myCenter() && incoming().role == 'member')
+        || (request.auth != null && request.auth.uid == uid && hasProfile()
+            && onlyChanges(['mustChange']) && incoming().mustChange == false);
+      allow delete: if isAdmin()
+        || (isAccountant() && resource.data.centerId == myCenter() && resource.data.role == 'member');
+    }
+
+    match /members/{key} {
+      allow read: if active() && (resource.data.uid == request.auth.uid || isOfficer()
+        || (isAccountant() && resource.data.centerId == myCenter()));
+      allow create: if setupOpen() || (isAdmin() && validRole(incoming().role))
+        || (isAccountant() && incoming().centerId == myCenter() && incoming().role == 'member');
+      allow update: if (isAdmin() && validRole(incoming().role))
+        || (isAccountant() && resource.data.centerId == myCenter() && resource.data.role == 'member'
+            && incoming().centerId == myCenter() && incoming().role == 'member');
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------------- money in
+    match /remittances/{id} {
+      allow read: if active();
+      allow create: if isAccountant() && incoming().centerId == myCenter()
+        && incoming().status == 'pending' && incoming().recordedBy.uid == request.auth.uid
+        && incoming().amount is number && incoming().amount > 0;
+      // Welfare officials verify or reject after checking the proof.
+      allow update: if isOfficer() && resource.data.status == 'pending'
+        && incoming().status in ['verified', 'rejected']
+        && onlyChanges(['status', 'reviewedBy', 'reviewedAt', 'reviewNote']);
+      allow delete: if isAccountant() && resource.data.centerId == myCenter()
+        && resource.data.status != 'verified';
+    }
+
+    // Proof-of-payment files (compressed photo or small PDF stored as text).
+    match /proofs/{id} {
+      allow read: if active() && (resource.data.kind == 'expense' || isOfficer() || isAccountant()
+        || (resource.data.kind == 'remittance' && resource.data.centerId == myCenter()));
+      allow create: if active() && incoming().data is string && incoming().data.size() < 1000000
+        && incoming().uploadedBy == request.auth.uid
+        && ((incoming().kind == 'remittance' && isAccountant() && incoming().centerId == myCenter())
+            || (incoming().kind == 'claim' && isAccountant())
+            || (incoming().kind == 'expense' && isOfficer()));
+      allow delete: if isAdmin()
+        || (isAccountant() && resource.data.kind == 'remittance' && resource.data.centerId == myCenter());
+    }
+
+    // ---------------------------------------------------------------- claims
+    // Public part: type, amount, status, payment. Everyone can see it.
+    match /claims/{id} {
+      allow read: if active();
+      allow create: if isOfficer() && incoming().status == 'awaiting_payment';
+      allow update: if
+        // accountant records payment
+        (isAccountant() && resource.data.status == 'awaiting_payment' && incoming().status == 'paid'
+          && onlyChanges(['status', 'amountPaid', 'paidOn', 'paymentMethod', 'paymentReference',
+                          'proofId', 'paidBy', 'paidAt']))
+        // welfare official cancels
+        || (isOfficer() && resource.data.status == 'awaiting_payment' && incoming().status == 'cancelled'
+          && onlyChanges(['status', 'cancelledAt']));
+      allow delete: if false;
+    }
+    // Confidential part: who the claim is for. Welfare officials only.
+    match /claimsPrivate/{id} {
+      allow read, write: if isOfficer();
+    }
+
+    // ---------------------------------------------------------------- money out
+    match /expenses/{id} {
+      allow read: if active();
+      allow create: if isOfficer() && incoming().recordedBy.uid == request.auth.uid;
+      allow delete: if isAdmin();
+    }
+
+    // ---------------------------------------------------------------- content
+    match /constitution/{id} {
+      allow read: if active();
+      allow write: if isAdmin() || setupOpen();
+    }
+    match /notices/{id} {
+      allow read: if active();
+      allow create, delete: if isOfficer();
+    }
+    match /audit/{id} {
+      allow read: if isOfficer();
+      allow create: if (active() || setupOpen()) && incoming().uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}
