@@ -66,9 +66,12 @@ const fmtDateTime = (iso) => (iso ? `${fmtDate(iso)} ${new Date(iso).toTimeStrin
 const nl2br = (t) => esc(t).replace(/\n/g, '<br>');
 const nowISO = () => new Date().toISOString();
 const firstName = (n) => (n || '').split(' ')[0];
-const memberKey = (center, staff) => `${center}_${staff}`.toUpperCase().replace(/\s+/g, '');
+// Login names are matched ignoring case, spaces and punctuation ("mensah-bonsu" = "Mensah Bonsu").
+const loginKey = (name) => String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const memberKey = (center, name) => `${String(center).toUpperCase()}_${loginKey(name)}`;
 const makeEmail = (key) => `${key.toLowerCase().replace(/[^a-z0-9_]/g, '')}-${Math.random().toString(36).slice(2, 8)}@${EMAIL_DOMAIN}`;
-const tempPassword = () => `Wf-${Math.random().toString(36).slice(2, 6)}${Math.floor(Math.random() * 90 + 10)}`;
+// 6-digit login code given to staff by the accountant.
+const newCode = () => String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
 const parseAmount = (v, label = 'Amount', allowZero = false) => {
   const n = Math.round(Number(String(v).replace(/,/g, '')) * 100) / 100;
   if (!Number.isFinite(n) || n < 0 || (!allowZero && n === 0)) throw new Error(`${label} must be a number greater than zero.`);
@@ -104,10 +107,10 @@ function toast(msg, kind = 'success') {
 function friendlyError(e) {
   const code = e?.code || '';
   if (code.includes('permission-denied')) return 'You do not have permission to do that.';
-  if (code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found')) return 'Center code, Staff ID or password is incorrect.';
+  if (code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found')) return 'Center, surname or code is incorrect.';
   if (code.includes('too-many-requests')) return 'Too many attempts. Please wait a few minutes and try again.';
   if (code.includes('network')) return 'Network problem. Check your internet connection.';
-  if (code.includes('weak-password')) return 'Password is too weak (use at least 8 characters).';
+  if (code.includes('weak-password')) return 'Code is too short (use at least 6 characters).';
   return e?.message || String(e);
 }
 // Wrap a form submit: disables the button, shows errors.
@@ -308,7 +311,7 @@ function formatArticle(text) {
 export {
   S, MONTHS, ROLES, CLAIM_TYPES, EXPENSE_CATEGORIES, PAYMENT_METHODS, EMAIL_DOMAIN,
   $, $$, esc, money, cents, sumBy, todayISO, currentPeriod, shiftPeriod, periodLabel, periodsOfYear, fmtDate, fmtDateTime, nl2br,
-  nowISO, firstName, memberKey, makeEmail, tempPassword, parseAmount, centerName, byId, badge, stat, options, toast,
+  nowISO, firstName, memberKey, loginKey, newCode, makeEmail, parseAmount, centerName, byId, badge, stat, options, toast,
   friendlyError, onSubmit, modal, audit, readProof, fundSummary, centerPeriodStatus, complianceMatrix, monthReport,
   yearTrend, memberLines, memberTotal, trendChart, hbars, formatArticle, groupSum, balanceAt, opening,
   isAdmin, isOfficer, isAccountant,

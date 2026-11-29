@@ -8,7 +8,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import {
   ctx, S, ROLES, PAYMENT_METHODS, $, $$, esc, money, todayISO, currentPeriod, shiftPeriod, periodLabel, fmtDate,
-  fmtDateTime, nl2br, nowISO, firstName, memberKey, makeEmail, parseAmount, badge, stat, options, toast, friendlyError,
+  fmtDateTime, nl2br, nowISO, firstName, memberKey, loginKey, newCode, makeEmail, parseAmount, badge, stat, options, toast, friendlyError,
   onSubmit, audit, readProof, fundSummary, centerPeriodStatus, complianceMatrix, monthReport, yearTrend, memberLines,
   memberTotal, trendChart, sumBy, byId, isAdmin, isOfficer, isAccountant, balanceAt, opening, centerName,
 } from './lib.js';
@@ -116,31 +116,37 @@ export async function recountStaff(centerId) {
   await updateDoc(doc(db(), 'centers', centerId), { staffCount: count });
 }
 
-// Creates the Firebase login + profile for one staff member. Returns the temporary password.
-export async function createStaffAccount({ centerId, staffId, fullName, phone = '', role = 'member', active = true }, { recount = true } = {}) {
-  staffId = String(staffId).trim().toUpperCase();
-  fullName = String(fullName).trim();
-  if (!staffId || !fullName) throw new Error('Staff ID and full name are required.');
-  if (!/^[A-Z0-9-]+$/.test(staffId)) throw new Error('Staff ID can only contain letters, numbers and dashes.');
+// Creates the Firebase login + profile for one staff member. Returns their login code.
+// Staff log in with: center + login name (their surname, unless two people at the center share it) + code.
+export async function createStaffAccount({ centerId, surname, otherNames = '', loginName = '', phone = '', role = 'member', active = true }, { recount = true } = {}) {
+  surname = String(surname || '').trim();
+  otherNames = String(otherNames || '').trim();
+  loginName = String(loginName || surname).trim().replace(/\s+/g, ' ');
+  if (!surname) throw new Error('Surname is required.');
+  if (!loginKey(loginName)) throw new Error('Login name must contain letters or numbers.');
   if (!ROLES[role]) throw new Error('Invalid role.');
-  const key = memberKey(centerId, staffId);
-  if ((await getDoc(doc(db(), 'logins', key))).exists()) throw new Error(`Staff ID ${staffId} already exists at ${centerId}.`);
-  const temp = `Wf-${Math.random().toString(36).slice(2, 6)}${Math.floor(Math.random() * 90 + 10)}`;
+  const fullName = `${otherNames} ${surname}`.trim();
+  const key = memberKey(centerId, loginName);
+  if ((await getDoc(doc(db(), 'logins', key))).exists()) {
+    const suggestion = otherNames ? `${surname} ${otherNames.split(' ')[0]}` : `${surname} 2`;
+    throw new Error(`Someone at ${centerId} already logs in as "${loginName}". Give ${fullName} a different login name, e.g. "${suggestion}".`);
+  }
+  const code = newCode();
   const email = makeEmail(key);
-  const cred = await createUserWithEmailAndPassword(ctx.secondaryAuth, email, temp);
+  const cred = await createUserWithEmailAndPassword(ctx.secondaryAuth, email, code);
   await signOut(ctx.secondaryAuth);
   const b = writeBatch(db());
-  b.set(doc(db(), 'users', cred.user.uid), { memberKey: key, role, centerId, active, mustChange: true, fullName, staffId });
-  b.set(doc(db(), 'members', key), { staffId, centerId, fullName, phone, role, active, uid: cred.user.uid, joinedOn: todayISO(), createdAt: nowISO() });
+  b.set(doc(db(), 'users', cred.user.uid), { memberKey: key, role, centerId, active, mustChange: false, fullName, loginName });
+  b.set(doc(db(), 'members', key), { loginName, surname, otherNames, centerId, fullName, phone, role, active, uid: cred.user.uid, joinedOn: todayISO(), createdAt: nowISO() });
   b.set(doc(db(), 'logins', key), { email, centerId });
   await b.commit();
   if (recount) await recountStaff(centerId);
-  await audit('staff.create', `Account created for ${staffId} (${fullName}) at ${centerId} as ${ROLES[role]}`);
-  return temp;
+  await audit('staff.create', `${fullName} added at ${centerId} as ${ROLES[role]}`);
+  return code;
 }
 
 export async function resetStaffPassword(member) {
-  const temp = `Wf-${Math.random().toString(36).slice(2, 6)}${Math.floor(Math.random() * 90 + 10)}`;
+  const temp = newCode();
   const email = makeEmail(member.id);
   const cred = await createUserWithEmailAndPassword(ctx.secondaryAuth, email, temp);
   await signOut(ctx.secondaryAuth);
@@ -148,13 +154,13 @@ export async function resetStaffPassword(member) {
   const b = writeBatch(db());
   b.set(doc(db(), 'users', cred.user.uid), {
     memberKey: member.id, role: member.role, centerId: member.centerId, active: member.active !== false,
-    mustChange: true, fullName: member.fullName, staffId: member.staffId,
+    mustChange: false, fullName: member.fullName, loginName: member.loginName,
   });
   if (old.exists()) b.delete(doc(db(), 'users', member.uid));
   b.update(doc(db(), 'members', member.id), { uid: cred.user.uid });
   b.set(doc(db(), 'logins', member.id), { email, centerId: member.centerId });
   await b.commit();
-  await audit('staff.reset_password', `Password reset for ${member.staffId} (${member.fullName})`);
+  await audit('staff.reset_password', `New login code issued for ${member.fullName} (${member.centerId})`);
   return temp;
 }
 
@@ -279,7 +285,7 @@ function shell(view) {
       <div class="user-chip" tabindex="0">
         <div class="avatar">${esc((S.me.fullName || '?')[0])}</div>
         <div class="user-meta"><div class="user-name">${esc(S.me.fullName)}</div><div class="user-sub">${esc(S.me.centerId)} · ${esc(ROLES[S.me.role])}</div></div>
-        <div class="user-menu"><a href="#/password">Change password</a><a href="#" id="logoutBtn">Log out</a></div>
+        <div class="user-menu"><a href="#/password">Change my code</a><a href="#" id="logoutBtn">Log out</a></div>
       </div>
     </header>
     <main class="content" id="content">${view.html}</main>
@@ -331,21 +337,21 @@ async function loggedOutPage() {
   $('#app').innerHTML = `<div class="auth-wrap"><div class="auth-card">
     <div class="brand center"><div class="brand-mark">W</div></div>
     <h1>${esc(pub.orgName)}</h1>
-    <p class="muted">Log in with your center and Staff ID</p>
+    <p class="muted">Choose your center, then type your surname and the code your accountant gave you.</p>
     ${notice ? `<div class="alert alert-info">${esc(notice)}</div>` : ''}
     <form class="form" id="loginForm">
-      <label>Center code <select name="center" required>${options(centers.map((c) => [c.id, `${c.id} — ${c.name}`]), localStorage.getItem('lastCenter') || '', 'Select your center…')}</select></label>
-      <label>Staff ID <input name="staff" required autocomplete="username" placeholder="e.g. S0101" autocapitalize="characters"></label>
-      <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
+      <label>Center <select name="center" required>${options(centers.map((c) => [c.id, `${c.id} — ${c.name}`]), localStorage.getItem('lastCenter') || '', 'Select your center…')}</select></label>
+      <label>Surname <input name="staff" required autocomplete="username" placeholder="e.g. Mensah" autocapitalize="words"></label>
+      <label>Code <input type="password" name="password" required autocomplete="current-password" placeholder="6-digit code"></label>
       <label class="check"><input type="checkbox" name="remember" checked> Keep me logged in on this device</label>
       <button class="btn btn-block" type="submit">Log in</button>
     </form>
-    <p class="muted small">Forgot your password? Ask your center accountant or the administrator to reset it.</p>
+    <p class="muted small">Forgot your code? Ask your center accountant for a new one.</p>
   </div></div>`;
   onSubmit($('#loginForm'), async (f) => {
     const key = memberKey(f.get('center'), f.get('staff'));
     const login = await getDoc(doc(db(), 'logins', key));
-    if (!login.exists()) throw new Error('Center code, Staff ID or password is incorrect.');
+    if (!login.exists()) throw new Error('Center, surname or code is incorrect. If two people at your center share a surname, your accountant will tell you your login name.');
     try { localStorage.setItem('lastCenter', f.get('center')); } catch (_) { /* private mode */ }
     await setPersistence(ctx.auth, f.get('remember') ? browserLocalPersistence : browserSessionPersistence);
     await signInWithEmailAndPassword(ctx.auth, login.data().email, f.get('password'));
@@ -383,9 +389,9 @@ function setupPage() {
       <p class="small muted" id="centerCount"></p>
       <hr>
       <h2>Your administrator login</h2>
-      <div class="row"><label class="grow">Your center <select name="adminCenter" required></select></label>
-      <label class="grow">Your Staff ID <input name="staffId" required value="ADMIN" autocapitalize="characters"></label></div>
-      <label>Your full name <input name="name" required></label>
+      <label>Your center <select name="adminCenter" required></select></label>
+      <div class="row"><label class="grow">Your surname <small>(you will log in with this)</small><input name="surname" required autocapitalize="words"></label>
+      <label class="grow">Other names <input name="otherNames" autocapitalize="words"></label></div>
       <label>Password <small>(at least 8 characters)</small><input name="password" type="password" minlength="8" required autocomplete="new-password"></label>
       <label>Confirm password <input name="password2" type="password" minlength="8" required autocomplete="new-password"></label>
       <button class="btn btn-block" type="submit">Create portal</button>
@@ -410,9 +416,12 @@ function setupPage() {
     if (!centers.includes(adminCenter)) throw new Error('Choose your center.');
     if (f.get('password') !== f.get('password2')) throw new Error('The passwords do not match.');
     if (f.get('password').length < 8) throw new Error('Password must be at least 8 characters.');
-    const staffId = f.get('staffId').trim().toUpperCase();
-    const fullName = f.get('name').trim();
-    const key = memberKey(adminCenter, staffId);
+    const surname = f.get('surname').trim();
+    const otherNames = f.get('otherNames').trim();
+    const loginName = surname;
+    const fullName = `${otherNames} ${surname}`.trim();
+    if (!loginKey(surname)) throw new Error('Enter your surname.');
+    const key = memberKey(adminCenter, loginName);
     const email = makeEmail(key);
     S.busySetup = true;
     try {
@@ -423,8 +432,8 @@ function setupPage() {
       b.set(doc(d, 'config', 'public'), { orgName: f.get('org').trim(), currency: f.get('currency').trim(), setupAt: nowISO() });
       b.set(doc(d, 'config', 'finance'), { monthlyDue: parseAmount(f.get('due'), 'Monthly contribution'), openingBalance: parseAmount(f.get('opening') || 0, 'Opening balance', true) });
       list.forEach((c) => b.set(doc(d, 'centers', c.code), { name: c.name, location: '', active: true, staffCount: c.code === adminCenter ? 1 : 0 }));
-      b.set(doc(d, 'users', uid), { memberKey: key, role: 'admin', centerId: adminCenter, active: true, mustChange: false, fullName, staffId });
-      b.set(doc(d, 'members', key), { staffId, centerId: adminCenter, fullName, phone: '', role: 'admin', active: true, uid, joinedOn: todayISO(), createdAt: nowISO() });
+      b.set(doc(d, 'users', uid), { memberKey: key, role: 'admin', centerId: adminCenter, active: true, mustChange: false, fullName, loginName });
+      b.set(doc(d, 'members', key), { loginName, surname, otherNames, centerId: adminCenter, fullName, phone: '', role: 'admin', active: true, uid, joinedOn: todayISO(), createdAt: nowISO() });
       b.set(doc(d, 'logins', key), { email, centerId: adminCenter });
       const org = f.get('org').trim();
       CONSTITUTION_TEMPLATE.forEach((a, i) => b.set(doc(collection(d, 'constitution')), {
@@ -433,7 +442,7 @@ function setupPage() {
       }));
       b.set(doc(collection(d, 'audit')), { uid, name: fullName, centerId: adminCenter, action: 'setup', summary: `Portal set up with ${n} centers`, at: nowISO() });
       await b.commit();
-      toast(`Portal created. Your login: Center ${adminCenter}, Staff ID ${staffId}.`);
+      toast(`Portal created. You log in with center ${adminCenter}, surname ${surname} and your password.`);
       S.busySetup = false;
       location.hash = '#/';
       await handleAuth(cred.user);
@@ -445,32 +454,33 @@ function setupPage() {
 
 function passwordPage(_params, forced = false) {
   return {
-    title: 'Change password',
+    title: 'Change my code',
     html: `<div class="card narrow">
-      <h2>Change password</h2>
-      ${forced ? `<div class="alert alert-info">Welcome, ${esc(firstName(S.me.fullName))}! For your security, please choose your own password before continuing.</div>` : ''}
+      <h2>Change my code</h2>
+      <p class="muted">You can replace the code your accountant gave you with one only you know.</p>
+      ${forced ? `<div class="alert alert-info">Welcome, ${esc(firstName(S.me.fullName))}! For your security, please choose your own code before continuing.</div>` : ''}
       <form class="form" id="pwForm">
-        <label>Current password <input type="password" name="current" required autocomplete="current-password"></label>
-        <label>New password <small>(at least 8 characters)</small><input type="password" name="new" minlength="8" required autocomplete="new-password"></label>
-        <label>Confirm new password <input type="password" name="confirm" minlength="8" required autocomplete="new-password"></label>
-        <div class="btn-row"><button class="btn" type="submit">Update password</button>${forced ? '<button type="button" class="btn btn-ghost" id="pwLogout">Log out</button>' : ''}</div>
+        <label>Current code <input type="password" name="current" required autocomplete="current-password"></label>
+        <label>New code <small>(at least 6 characters — numbers or letters)</small><input type="password" name="new" minlength="6" required autocomplete="new-password"></label>
+        <label>Confirm new code <input type="password" name="confirm" minlength="6" required autocomplete="new-password"></label>
+        <div class="btn-row"><button class="btn" type="submit">Save new code</button>${forced ? '<button type="button" class="btn btn-ghost" id="pwLogout">Log out</button>' : ''}</div>
       </form></div>`,
     bind(root) {
       const lo = $('#pwLogout', root);
       if (lo) lo.onclick = logout;
       onSubmit($('#pwForm', root), async (f) => {
-        if (f.get('new').length < 8) throw new Error('New password must be at least 8 characters.');
-        if (f.get('new') !== f.get('confirm')) throw new Error('The new passwords do not match.');
-        if (f.get('new') === f.get('current')) throw new Error('Choose a password different from the current one.');
+        if (f.get('new').length < 6) throw new Error('New code must be at least 6 characters.');
+        if (f.get('new') !== f.get('confirm')) throw new Error('The two new codes do not match.');
+        if (f.get('new') === f.get('current')) throw new Error('Choose a code different from the current one.');
         const user = ctx.auth.currentUser;
         try {
           await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, f.get('current')));
-        } catch (e) { throw new Error('Your current password is incorrect.'); }
+        } catch (e) { throw new Error('Your current code is incorrect.'); }
         await updatePassword(user, f.get('new'));
         if (S.me.mustChange) await updateDoc(doc(db(), 'users', user.uid), { mustChange: false });
         S.me.mustChange = false;
-        await audit('password', `${S.me.fullName} changed their password`);
-        toast('Password updated.');
+        await audit('password', `${S.me.fullName} changed their code`);
+        toast('Your new code is saved.');
         go('');
         render();
       });
@@ -499,7 +509,7 @@ function dashboardPage() {
     title: 'Dashboard',
     html: `
     <div class="welcome"><div><h1>Hello, ${esc(firstName(S.me.fullName))} 👋</h1>
-      <p class="muted">${esc(S.me.centerId)} — ${esc(centerName(S.me.centerId))} · Staff ID ${esc(S.me.staffId)}</p></div>
+      <p class="muted">${esc(S.me.centerId)} — ${esc(centerName(S.me.centerId))}</p></div>
       ${isAccountant() ? '<a class="btn" href="#/payments/new">➕ Record this month\'s payment</a>' : ''}
       ${isOfficer() ? '<a class="btn" href="#/claims/new">➕ New claim</a>' : ''}
     </div>
@@ -566,7 +576,7 @@ function minePage({ q }) {
       <span class="spacer"></span><button type="button" class="btn btn-ghost" onclick="window.print()">🖨️ Print statement</button>
     </form>
     <div class="print-only print-head"><h2>${esc(S.pub.orgName)} — Contribution statement</h2>
-      <p>${esc(S.me.fullName)} · Staff ID ${esc(S.me.staffId)} · ${esc(S.me.centerId)} ${esc(centerName(S.me.centerId))} · ${esc(year || 'All years')} · Printed ${fmtDate(todayISO())}</p></div>
+      <p>${esc(S.me.fullName)} · ${esc(S.me.centerId)} ${esc(centerName(S.me.centerId))} · ${esc(year || 'All years')} · Printed ${fmtDate(todayISO())}</p></div>
     <div class="stats">
       ${stat('Total recorded', money(sumBy(live, (l) => l.amount)), year || 'All years', 'tone-primary')}
       ${stat('Verified by welfare office', money(sumBy(live.filter((l) => l.rem.status === 'verified'), (l) => l.amount)))}
@@ -629,7 +639,7 @@ function newPaymentPage() {
       </section>
       <section class="card"><div class="card-head"><h2>Staff included</h2><span class="muted small">Monthly due: ${money(due)}</span></div>
         ${staff.length ? `<table class="table compact"><thead><tr><th><input type="checkbox" id="allBox" checked></th><th>Staff</th><th class="num">Amount</th></tr></thead>
-          <tbody>${staff.map((m) => `<tr data-key="${esc(m.id)}"><td><input type="checkbox" class="inc" checked></td><td>${esc(m.fullName)}<div class="muted small">${esc(m.staffId)}</div></td>
+          <tbody>${staff.map((m) => `<tr data-key="${esc(m.id)}"><td><input type="checkbox" class="inc" checked></td><td>${esc(m.fullName)}</td>
             <td class="num"><input class="amt" type="number" step="0.01" min="0.01" value="${due}"></td></tr>`).join('')}</tbody>
           <tfoot><tr><th></th><th>Total to be paid</th><th class="num" id="total">—</th></tr></tfoot></table>`
           : '<p class="muted">No active staff at your center. <a href="#/staff/new">Add staff</a> first.</p>'}
@@ -660,7 +670,7 @@ function newPaymentPage() {
           const amount = parseAmount($('.amt', tr).value, `Amount for ${m.fullName}`);
           const dup = S.remittances.some((r) => r.status !== 'rejected' && r.period === period && (r.memberKeys || []).includes(m.id));
           if (dup) throw new Error(`${m.fullName} already has a contribution recorded for ${periodLabel(period)}.`);
-          lines.push({ memberKey: m.id, name: m.fullName, staffId: m.staffId, amount });
+          lines.push({ memberKey: m.id, name: m.fullName, loginName: m.loginName, amount });
         });
         if (!lines.length) throw new Error('Tick at least one staff member included in this payment.');
         const proof = await readProof(f.get('proof'));
@@ -715,7 +725,7 @@ function paymentDetailPage({ id }) {
           <button class="btn btn-ghost btn-sm" type="submit">Delete and re-enter</button></form>` : ''}
       </section>
       <section class="card"><h2>Staff covered (${lines.length})</h2>
-        <table class="table compact"><tbody>${lines.map((l) => `<tr><td>${esc(l.name)}<div class="muted small">${esc(l.staffId || '')}</div></td><td class="num">${money(l.amount)}</td></tr>`).join('')}</tbody></table>
+        <table class="table compact"><tbody>${lines.map((l) => `<tr><td>${esc(l.name)}</td><td class="num">${money(l.amount)}</td></tr>`).join('')}</tbody></table>
       </section>
     </div>`,
     bind(root) {

@@ -9,7 +9,7 @@ It runs entirely on **Firebase's free plan** (Authentication, Firestore and Host
 
 | | Staff member | Center accountant | Welfare official | Admin |
 |---|:-:|:-:|:-:|:-:|
-| Log in with **Center code + Staff ID**, see and print own contributions | ✅ | ✅ | ✅ | ✅ |
+| Log in with **center + surname + 6-digit code**, see and print own contributions | ✅ | ✅ | ✅ | ✅ |
 | Dashboard, payment tracker, cash book, reports, expenses, constitution, notices | ✅ | ✅ | ✅ | ✅ |
 | Record the center's monthly payment with **proof of payment** | | ✅ own center | | |
 | Verify or reject a center payment after checking the proof | | | ✅ | ✅ |
@@ -18,7 +18,7 @@ It runs entirely on **Firebase's free plan** (Authentication, Firestore and Host
 | Record payment of an approved claim, with proof | | ✅ | | |
 | Add expenses (e.g. TnT at weddings and funerals) | | | ✅ | ✅ |
 | Post notices, view the audit trail | | | ✅ | ✅ |
-| Add staff and reset passwords | | ✅ own center | | ✅ |
+| Add staff and issue login codes | | ✅ own center | | ✅ |
 | Centers, settings, CSV import, edit constitution, backup | | | | ✅ |
 
 These permissions are enforced by the Firestore security rules (`firestore.rules`), not just hidden in the app. Claimant names are stored in a separate collection that only welfare officials can read.
