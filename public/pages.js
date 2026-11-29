@@ -478,7 +478,7 @@ export async function auditPage() {
 function showTempPassword(member, temp) {
   modal(`<h2>Login details for ${esc(member.fullName)}</h2>
     <p>Share these privately. They will be asked to choose their own password at first login.</p>
-    <dl class="kv"><dt>Center ID</dt><dd><b>${esc(member.centerId)}</b></dd><dt>Staff ID</dt><dd><b>${esc(member.staffId)}</b></dd>
+    <dl class="kv"><dt>Center code</dt><dd><b>${esc(member.centerId)}</b></dd><dt>Staff ID</dt><dd><b>${esc(member.staffId)}</b></dd>
     <dt>Temporary password</dt><dd class="temp-pass"><code>${esc(temp)}</code></dd></dl>`);
 }
 
@@ -623,16 +623,19 @@ C01,S0102,Kofi Owusu,0207654321,member</pre>
 // ============================================================================
 // Centers & settings (admin)
 // ============================================================================
+const centerIsEmpty = (id) => !S.members.some((m) => m.centerId === id) && !S.remittances.some((r) => r.centerId === id);
+
 export function centersPage() {
   const row = (c) => `<tr data-id="${esc(c?.id || '')}">
-    <td>${c ? `<b>${esc(c.id)}</b>` : '<input name="code" placeholder="C15" class="w-sm">'}</td>
+    <td>${c ? `<b>${esc(c.id)}</b>` : '<input name="code" placeholder="e.g. GH0115" class="w-sm">'}</td>
     <td><input name="name" value="${esc(c?.name || '')}" placeholder="Center name"></td><td><input name="location" value="${esc(c?.location || '')}"></td>
     <td><input type="checkbox" name="active" ${!c || c.active !== false ? 'checked' : ''}></td><td class="num">${c ? (c.staffCount || 0) : ''}</td>
-    <td><button class="btn btn-sm" data-save>${c ? 'Save' : 'Add'}</button></td></tr>`;
+    <td class="nowrap"><button class="btn btn-sm" data-save>${c ? 'Save' : 'Add'}</button>
+      ${c && centerIsEmpty(c.id) ? `<button class="btn btn-ghost btn-sm" data-remove="${esc(c.id)}" title="Only centers with no staff or payments can be removed">Remove</button>` : ''}</td></tr>`;
   return {
     title: 'Centers',
-    html: `<p class="muted">Staff log in with the Center ID shown here. Rename the centers to match your organisation. (Center IDs cannot be changed after staff are added.)</p>
-    <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Center ID</th><th>Name</th><th>Location</th><th>Active</th><th class="num">Staff</th><th></th></tr></thead>
+    html: `<p class="muted">Staff log in by choosing their center. You can rename centers at any time. A center's code cannot be changed, but a center with no staff or payments yet can be removed and added again with the right code.</p>
+    <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Center code</th><th>Name</th><th>Location</th><th>Active</th><th class="num">Staff</th><th></th></tr></thead>
       <tbody>${S.centers.map(row).join('')}${row(null)}</tbody></table></div></div>`,
     bind(root) {
       $$('[data-save]', root).forEach((btn) => btn.addEventListener('click', async () => {
@@ -641,10 +644,10 @@ export function centersPage() {
         btn.disabled = true;
         try {
           const id = tr.dataset.id || get('code').value.trim().toUpperCase();
-          if (!/^[A-Z0-9-]+$/.test(id)) throw new Error('Center ID can only contain letters, numbers and dashes.');
+          if (!/^[A-Z0-9-]+$/.test(id)) throw new Error('Center code can only contain letters, numbers and dashes.');
           const name = get('name').value.trim();
           if (!name) throw new Error('Center name is required.');
-          if (!tr.dataset.id && byId(S.centers, id)) throw new Error('That Center ID is already used.');
+          if (!tr.dataset.id && byId(S.centers, id)) throw new Error('That Center code is already used.');
           const data = { name, location: get('location').value.trim(), active: get('active').checked };
           if (tr.dataset.id) await updateDoc(doc(db(), 'centers', id), data);
           else await setDoc(doc(db(), 'centers', id), { ...data, staffCount: 0 });
@@ -652,6 +655,16 @@ export function centersPage() {
           toast('Center saved.');
           render();
         } catch (e) { toast(friendlyError(e), 'danger'); } finally { btn.disabled = false; }
+      }));
+      $$('[data-remove]', root).forEach((btn) => btn.addEventListener('click', async () => {
+        const id = btn.dataset.remove;
+        if (!centerIsEmpty(id) || !confirm(`Remove center ${id} – ${centerName(id)}?`)) return;
+        try {
+          await deleteDoc(doc(db(), 'centers', id));
+          await audit('center.delete', `Center ${id} removed`);
+          toast('Center removed.', 'info');
+          render();
+        } catch (e) { toast(friendlyError(e), 'danger'); }
       }));
     },
   };

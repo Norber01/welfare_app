@@ -1,4 +1,4 @@
-# Setting up the Welfare Portal on Firebase (from your phone)
+# Setting up the Afadzato Guan Welfare portal on Firebase (from your phone)
 
 Everything uses Firebase's **free Spark plan**: no card, no renewals.
 Your site will be at `https://YOUR-PROJECT-ID.web.app`.
@@ -59,17 +59,19 @@ Tip: if a Firebase page looks squashed, open the browser menu and tick **"Deskto
 ## Part C: First login (do this straight away)
 
 19. Open **https://YOUR-PROJECT-ID.web.app**.
-20. You'll see **"Let's set up your welfare portal"**. Fill in:
-    - the association name, currency, monthly fee, number of centers (14) and money already in the fund
+20. You'll see **"Let's set up your cluster welfare portal"**. Fill in:
+    - the name (already filled in as **Afadzato Guan Welfare**), currency, monthly fee and money already in the fund
+    - the **centers in the cluster**: one per line as `center code, center name`, for example
+      `GH0101, Name of the center`. Replace the 14 sample lines with your real codes and names.
     - **your** center, Staff ID and a password. You become the administrator.
     The setup page appears only once. After that it is locked.
 21. Then in the app:
-    - **Centers:** rename C01–C14 to your real centers.
+    - **Centers:** check the codes and names. You can rename centers later. A center entered with the wrong code can be removed (while it has no staff yet) and added again.
     - **Staff:** add staff (or **Import CSV** to add everyone at once). Give one person per center the *Center Accountant* role and the welfare executives *Welfare Official*. Each new person gets a temporary password to share with them privately.
     - **Constitution → Edit:** replace the sample text with your real constitution.
     - **Settings → Download backup:** do this every month and keep the file safe.
 
-Staff log in by choosing their Center ID and typing their Staff ID and password.
+Staff log in by choosing their center (shown as code and name) and typing their Staff ID and password.
 Tip: on the phone, open the site and choose **"Add to Home screen"** so it works like an app.
 
 ---

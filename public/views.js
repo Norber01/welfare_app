@@ -331,10 +331,10 @@ async function loggedOutPage() {
   $('#app').innerHTML = `<div class="auth-wrap"><div class="auth-card">
     <div class="brand center"><div class="brand-mark">W</div></div>
     <h1>${esc(pub.orgName)}</h1>
-    <p class="muted">Log in with your Center ID and Staff ID</p>
+    <p class="muted">Log in with your center and Staff ID</p>
     ${notice ? `<div class="alert alert-info">${esc(notice)}</div>` : ''}
     <form class="form" id="loginForm">
-      <label>Center ID <select name="center" required>${options(centers.map((c) => [c.id, `${c.id} — ${c.name}`]), localStorage.getItem('lastCenter') || '', 'Select your center…')}</select></label>
+      <label>Center code <select name="center" required>${options(centers.map((c) => [c.id, `${c.id} — ${c.name}`]), localStorage.getItem('lastCenter') || '', 'Select your center…')}</select></label>
       <label>Staff ID <input name="staff" required autocomplete="username" placeholder="e.g. S0101" autocapitalize="characters"></label>
       <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
       <label class="check"><input type="checkbox" name="remember" checked> Keep me logged in on this device</label>
@@ -345,28 +345,45 @@ async function loggedOutPage() {
   onSubmit($('#loginForm'), async (f) => {
     const key = memberKey(f.get('center'), f.get('staff'));
     const login = await getDoc(doc(db(), 'logins', key));
-    if (!login.exists()) throw new Error('Center ID, Staff ID or password is incorrect.');
+    if (!login.exists()) throw new Error('Center code, Staff ID or password is incorrect.');
     try { localStorage.setItem('lastCenter', f.get('center')); } catch (_) { /* private mode */ }
     await setPersistence(ctx.auth, f.get('remember') ? browserLocalPersistence : browserSessionPersistence);
     await signInWithEmailAndPassword(ctx.auth, login.data().email, f.get('password'));
   });
 }
 
+// "GH0101, Center name" per line -> [{code, name}]
+export function parseCenterList(text) {
+  const out = [];
+  String(text).split('\n').map((l) => l.trim()).filter(Boolean).forEach((line, i) => {
+    const m = line.match(/^([^,\t]+)[,\t]\s*(.+)$/);
+    if (!m) throw new Error(`Line ${i + 1}: write it as "code, name".`);
+    const code = m[1].trim().toUpperCase().replace(/\s+/g, '');
+    if (!/^[A-Z0-9-]+$/.test(code)) throw new Error(`Line ${i + 1}: center code "${m[1].trim()}" can only use letters, numbers and dashes.`);
+    if (out.some((c) => c.code === code)) throw new Error(`Center code ${code} is listed twice.`);
+    out.push({ code, name: m[2].trim() });
+  });
+  if (!out.length) throw new Error('Enter at least one center.');
+  return out;
+}
+
 function setupPage() {
   document.title = 'First-time setup';
   $('#app').innerHTML = `<div class="auth-wrap"><div class="auth-card wide">
     <div class="brand center"><div class="brand-mark">W</div></div>
-    <h1>Welcome! Let's set up your welfare portal</h1>
+    <h1>Welcome! Let's set up your cluster welfare portal</h1>
     <p class="muted">This page appears only once. You will become the system administrator.</p>
     <form class="form" id="setupForm">
-      <label>Association name <input name="org" required value="Staff Welfare Association"></label>
+      <label>Association name <input name="org" required value="Afadzato Guan Welfare"></label>
       <div class="row"><label class="grow">Currency <input name="currency" required value="GH₵"></label>
       <label class="grow">Monthly contribution per staff <input name="due" type="number" step="0.01" min="0.01" required value="50"></label></div>
-      <div class="row"><label class="grow">Number of centers <input name="centers" type="number" min="1" max="99" required value="14"></label>
-      <label class="grow">Money already in the fund <input name="opening" type="number" step="0.01" min="0" value="0"></label></div>
+      <label>Money already in the fund <input name="opening" type="number" step="0.01" min="0" value="0"></label>
+      <label>Centers in the cluster <small>One center per line: <b>center code, center name</b>. Staff will log in with the center code.</small>
+        <textarea name="centers" rows="9" required placeholder="GH0101, Name of first center&#10;GH0102, Name of second center">${Array.from({ length: 14 }, (_, i) => `C${String(i + 1).padStart(2, '0')}, Center ${i + 1}`).join('\n')}</textarea></label>
+      <p class="small muted" id="centerCount"></p>
       <hr>
       <h2>Your administrator login</h2>
-      <div class="row"><label class="grow">Your center <input name="adminCenter" required value="C01"></label>
+      <div class="row"><label class="grow">Your center <select name="adminCenter" required></select></label>
       <label class="grow">Your Staff ID <input name="staffId" required value="ADMIN" autocapitalize="characters"></label></div>
       <label>Your full name <input name="name" required></label>
       <label>Password <small>(at least 8 characters)</small><input name="password" type="password" minlength="8" required autocomplete="new-password"></label>
@@ -374,11 +391,23 @@ function setupPage() {
       <button class="btn btn-block" type="submit">Create portal</button>
     </form>
   </div></div>`;
+  const area = $('#setupForm [name=centers]'), sel = $('#setupForm [name=adminCenter]');
+  const refreshCenters = () => {
+    let list = [], err = '';
+    try { list = parseCenterList(area.value); } catch (e) { err = e.message; }
+    const keep = sel.value;
+    sel.innerHTML = options(list.map((c) => [c.code, `${c.code} — ${c.name}`]), keep);
+    $('#centerCount').textContent = err || `${list.length} center(s)`;
+    $('#centerCount').className = err ? 'small neg' : 'small muted';
+  };
+  area.addEventListener('input', refreshCenters);
+  refreshCenters();
   onSubmit($('#setupForm'), async (f) => {
-    const n = Number(f.get('centers'));
-    const centers = Array.from({ length: n }, (_, i) => `C${String(i + 1).padStart(2, '0')}`);
-    const adminCenter = f.get('adminCenter').trim().toUpperCase();
-    if (!centers.includes(adminCenter)) throw new Error(`Your center must be one of ${centers[0]}–${centers[centers.length - 1]}.`);
+    const list = parseCenterList(f.get('centers'));
+    const centers = list.map((c) => c.code);
+    const n = centers.length;
+    const adminCenter = f.get('adminCenter');
+    if (!centers.includes(adminCenter)) throw new Error('Choose your center.');
     if (f.get('password') !== f.get('password2')) throw new Error('The passwords do not match.');
     if (f.get('password').length < 8) throw new Error('Password must be at least 8 characters.');
     const staffId = f.get('staffId').trim().toUpperCase();
@@ -393,11 +422,15 @@ function setupPage() {
       const b = writeBatch(d);
       b.set(doc(d, 'config', 'public'), { orgName: f.get('org').trim(), currency: f.get('currency').trim(), setupAt: nowISO() });
       b.set(doc(d, 'config', 'finance'), { monthlyDue: parseAmount(f.get('due'), 'Monthly contribution'), openingBalance: parseAmount(f.get('opening') || 0, 'Opening balance', true) });
-      centers.forEach((code, i) => b.set(doc(d, 'centers', code), { name: `Center ${String(i + 1).padStart(2, '0')}`, location: '', active: true, staffCount: code === adminCenter ? 1 : 0 }));
+      list.forEach((c) => b.set(doc(d, 'centers', c.code), { name: c.name, location: '', active: true, staffCount: c.code === adminCenter ? 1 : 0 }));
       b.set(doc(d, 'users', uid), { memberKey: key, role: 'admin', centerId: adminCenter, active: true, mustChange: false, fullName, staffId });
       b.set(doc(d, 'members', key), { staffId, centerId: adminCenter, fullName, phone: '', role: 'admin', active: true, uid, joinedOn: todayISO(), createdAt: nowISO() });
       b.set(doc(d, 'logins', key), { email, centerId: adminCenter });
-      CONSTITUTION_TEMPLATE.forEach((a, i) => b.set(doc(collection(d, 'constitution')), { ...a, position: i, updatedAt: nowISO() }));
+      const org = f.get('org').trim();
+      CONSTITUTION_TEMPLATE.forEach((a, i) => b.set(doc(collection(d, 'constitution')), {
+        ...a, body: a.body.replace('the Staff Welfare Association', `the ${org}`).replace('all fourteen (14) centers of the organisation', `all ${n} centers of the cluster`),
+        position: i, updatedAt: nowISO(),
+      }));
       b.set(doc(collection(d, 'audit')), { uid, name: fullName, centerId: adminCenter, action: 'setup', summary: `Portal set up with ${n} centers`, at: nowISO() });
       await b.commit();
       toast(`Portal created. Your login: Center ${adminCenter}, Staff ID ${staffId}.`);

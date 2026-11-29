@@ -104,7 +104,7 @@ function toast(msg, kind = 'success') {
 function friendlyError(e) {
   const code = e?.code || '';
   if (code.includes('permission-denied')) return 'You do not have permission to do that.';
-  if (code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found')) return 'Center ID, Staff ID or password is incorrect.';
+  if (code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found')) return 'Center code, Staff ID or password is incorrect.';
   if (code.includes('too-many-requests')) return 'Too many attempts. Please wait a few minutes and try again.';
   if (code.includes('network')) return 'Network problem. Check your internet connection.';
   if (code.includes('weak-password')) return 'Password is too weak (use at least 8 characters).';

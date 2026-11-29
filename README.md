@@ -1,6 +1,6 @@
-# Staff Welfare Portal
+# Afadzato Guan Welfare Portal
 
-Record keeping, dashboard and transparency portal for a staff welfare association with 14 centers.
+Record keeping, dashboard and transparency portal for the Afadzato Guan cluster welfare: 14 centers, each with a center code and name.
 It runs entirely on **Firebase's free plan** (Authentication, Firestore and Hosting). There is no server to maintain and nothing to renew.
 
 **👉 To put it online, follow [FIREBASE_SETUP.md](FIREBASE_SETUP.md). It can all be done from a phone.**
@@ -9,7 +9,7 @@ It runs entirely on **Firebase's free plan** (Authentication, Firestore and Host
 
 | | Staff member | Center accountant | Welfare official | Admin |
 |---|:-:|:-:|:-:|:-:|
-| Log in with **Center ID + Staff ID**, see and print own contributions | ✅ | ✅ | ✅ | ✅ |
+| Log in with **Center code + Staff ID**, see and print own contributions | ✅ | ✅ | ✅ | ✅ |
 | Dashboard, payment tracker, cash book, reports, expenses, constitution, notices | ✅ | ✅ | ✅ | ✅ |
 | Record the center's monthly payment with **proof of payment** | | ✅ own center | | |
 | Verify or reject a center payment after checking the proof | | | ✅ | ✅ |
