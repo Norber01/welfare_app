@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block title %}Centers{% endblock %}
+{% block heading %}Centers{% endblock %}
+{% block content %}
+<p class="muted">Staff log in with the Center ID shown here. Rename the centers to match your organisation.</p>
+{% for c in centers %}<form method="post" id="cf{{ c.id }}">{{ csrf() }}<input type="hidden" name="id" value="{{ c.id }}"></form>{% endfor %}
+<form method="post" id="cfnew">{{ csrf() }}</form>
+<div class="card"><div class="table-wrap">
+<table class="table">
+  <thead><tr><th>Center ID</th><th>Name</th><th>Location</th><th>Active</th><th class="num">Staff</th><th></th></tr></thead>
+  <tbody>
+  {% for c in centers %}{% set f = 'cf' ~ c.id %}
+  <tr><td><input form="{{ f }}" name="code" value="{{ c.code }}" class="w-sm" required></td><td><input form="{{ f }}" name="name" value="{{ c.name }}" required></td>
+    <td><input form="{{ f }}" name="location" value="{{ c.location or '' }}"></td><td><input form="{{ f }}" type="checkbox" name="active" {{ 'checked' if c.active }}></td>
+    <td class="num">{{ c.active_staff_count }}</td><td><button form="{{ f }}" class="btn btn-sm">Save</button></td></tr>
+  {% endfor %}
+  <tr><td><input form="cfnew" name="code" placeholder="C15" class="w-sm" required></td><td><input form="cfnew" name="name" placeholder="New center name" required></td>
+    <td><input form="cfnew" name="location"></td><td><input form="cfnew" type="checkbox" name="active" checked></td><td></td><td><button form="cfnew" class="btn btn-sm">Add</button></td></tr>
+  </tbody>
+</table></div></div>
+{% endblock %}

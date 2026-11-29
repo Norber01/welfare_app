@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Constitution{% endblock %}
+{% block heading %}Constitution{% endblock %}
+{% block content %}
+<div class="toolbar no-print">
+  <input type="search" id="cSearch" placeholder="Search the constitution…" value="{{ q }}">
+  <span class="spacer"></span>
+  <button class="btn btn-ghost" onclick="window.print()">🖨️ Print</button>
+  {% if current_user.is_admin %}<a class="btn" href="{{ url_for('constitution.edit') }}">✏️ Edit</a>{% endif %}
+</div>
+<div class="constitution">
+  <nav class="toc no-print">
+    <div class="nav-label">Contents</div>
+    {% for a in articles %}<a href="#art-{{ a.id }}"><span class="muted">{{ a.number }}</span> {{ a.title }}</a>{% endfor %}
+  </nav>
+  <article class="card doc">
+    <header class="doc-head">
+      <div class="seal">📜</div>
+      <h1>The Constitution of the<br>{{ org_name }}</h1>
+      {% if last_updated %}<p class="muted small">Last updated {{ last_updated|dt }}</p>{% endif %}
+    </header>
+    <p id="noHits" class="muted" hidden>No article matches your search.</p>
+    {% for a in articles %}
+    <section class="article" id="art-{{ a.id }}">
+      <h2><span class="art-no">{{ a.number }}</span> {{ a.title }}</h2>
+      <div class="art-body">{{ a.body|constitution }}</div>
+    </section>
+    {% endfor %}
+  </article>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  const box = document.getElementById('cSearch');
+  function filter() {
+    const q = box.value.trim().toLowerCase(); let hits = 0;
+    document.querySelectorAll('.article').forEach(s => {
+      const show = !q || s.textContent.toLowerCase().includes(q);
+      s.hidden = !show; if (show) hits++;
+    });
+    document.getElementById('noHits').hidden = hits > 0;
+  }
+  box.addEventListener('input', filter); filter();
+</script>
+{% endblock %}

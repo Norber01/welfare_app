@@ -1,31 +1,105 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge, stat %}
+{% block title %}Dashboard{% endblock %}
+{% block heading %}Dashboard{% endblock %}
+{% block content %}
+<div class="welcome">
+  <div>
+    <h1>Hello, {{ current_user.full_name.split()[0] }} 👋</h1>
+    <p class="muted">{{ current_user.center.code }} — {{ current_user.center.name }} · Staff ID {{ current_user.staff_id }}</p>
+  </div>
+  {% if current_user.is_accountant %}<a class="btn" href="{{ url_for('contributions.new_remittance') }}">➕ Record this month's payment</a>{% endif %}
+  {% if current_user.is_officer %}<a class="btn" href="{{ url_for('claims.new') }}">➕ New claim</a>{% endif %}
+</div>
 
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <title>Dashboard</title>
-</head>
-<body>
-    <h1>Dashboard</h1>
-    <h2>Dues</h2>
-    <ul>
-        {% for due in dues %}
-        <li>{{ due.fcp_name }} - {{ due.amount }} - {{ due.date_paid }} - {{ due.month_paid_for }}</li>
-        {% endfor %}
-    </ul>
+{% if pending_reviews or (awaiting_payment and current_user.is_accountant) %}
+<div class="todo">
+  {% if pending_reviews %}<a class="todo-item" href="{{ url_for('contributions.remittances', status='pending') }}">🔎 <b>{{ pending_reviews }}</b> center payment(s) waiting for you to verify the proof</a>{% endif %}
+  {% if awaiting_payment and current_user.is_accountant %}<a class="todo-item" href="{{ url_for('claims.index', status='awaiting_payment') }}">💳 <b>{{ awaiting_payment }}</b> approved claim(s) waiting for payment</a>{% endif %}
+</div>
+{% endif %}
 
-    <h2>Claims</h2>
-    <ul>
-        {% for claim in claims %}
-        <li>{{ claim.claim_type }} - {{ claim.beneficiary }} - {{ claim.amount }}</li>
-        {% endfor %}
-    </ul>
+<div class="stats">
+  {{ stat("Welfare fund balance", summary.balance|money, "After all claims & expenses", "tone-primary") }}
+  {{ stat("My total contributions", my_total|money, "Since I joined") }}
+  {{ stat("My contributions " ~ today.year, my_year_total|money, my_year_months ~ " month(s) recorded") }}
+  {{ stat("Paid out in claims", summary.claims_paid|money, "Beneficiaries kept confidential") }}
+</div>
 
-    <h2>Loans</h2>
-    <ul>
-        {% for loan in loans %}
-        <li>{{ loan.name }} - {{ loan.amount }} - {{ loan.purpose }} - {{ loan.interest_agreement }}</li>
-        {% endfor %}
-    </ul>
-</body>
-</html>
+<div class="grid-2">
+  <section class="card">
+    <div class="card-head"><h2>Money in &amp; out — {{ today.year }}</h2><a href="{{ url_for('reports.annual') }}">Annual report →</a></div>
+    {% include "_trend_chart.html" %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Auto report · {{ last_period|period }}</h2><a href="{{ url_for('reports.monthly', period=last_period) }}">Full report →</a></div>
+    <dl class="kv">
+      <dt>Opening balance</dt><dd>{{ last_report.opening|money }}</dd>
+      <dt>Verified income</dt><dd class="pos">+ {{ last_report.income|money }}</dd>
+      <dt>Claims paid</dt><dd class="neg">− {{ last_report.claims_paid|money }}</dd>
+      <dt>Expenses</dt><dd class="neg">− {{ last_report.expenses|money }}</dd>
+      <dt class="strong">Closing balance</dt><dd class="strong">{{ last_report.closing|money }}</dd>
+    </dl>
+    <div class="progress-wrap">
+      <div class="progress-label"><span>{{ last_report.paid_centers }} of {{ last_report.total_centers }} centers paid</span><span>{{ last_report.collection_rate|round(0)|int }}% collected</span></div>
+      <div class="progress"><div style="width: {{ [last_report.collection_rate, 100]|min }}%"></div></div>
+    </div>
+    {% if my_center_row %}
+    <p class="small">Your center ({{ my_center_row.center.code }}) for {{ last_period|period }}: {{ status_badge(my_center_row.status) }} {{ my_center_row.paid|money }} of {{ my_center_row.expected|money }}</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-head"><h2>Center payments · {{ last_period|period }}</h2><a href="{{ url_for('main.compliance') }}">Full-year tracker →</a></div>
+  <div class="center-grid">
+    {% for row in centers_now %}
+    <div class="center-tile st-{{ row.status }}">
+      <div class="ct-code">{{ row.center.code }}</div>
+      <div class="ct-name">{{ row.center.name }}</div>
+      <div class="ct-amt">{{ row.paid|money }}</div>
+      {{ status_badge(row.status) }}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<div class="grid-3">
+  <section class="card">
+    <div class="card-head"><h2>My recent contributions</h2><a href="{{ url_for('contributions.mine') }}">Statement →</a></div>
+    {% if my_lines %}
+    <table class="table compact"><tbody>
+      {% for l in my_lines %}<tr><td>{{ l.period|period }}</td><td class="num">{{ l.amount|money }}</td><td>{{ status_badge(l.remittance.status) }}</td></tr>{% endfor %}
+    </tbody></table>
+    {% else %}<p class="muted">No contributions recorded for you yet.</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Recent claims paid</h2><a href="{{ url_for('claims.index') }}">All →</a></div>
+    {% if recent_claims %}
+    <table class="table compact"><tbody>
+      {% for c in recent_claims %}<tr><td>{{ c.claim_type }}<div class="muted small">{{ c.paid_on|dt }}</div></td><td class="num">{{ c.amount_paid|money }}</td></tr>{% endfor %}
+    </tbody></table>
+    {% else %}<p class="muted">No claims paid yet.</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Recent expenses</h2><a href="{{ url_for('expenses.index') }}">All →</a></div>
+    {% if recent_expenses %}
+    <table class="table compact"><tbody>
+      {% for e in recent_expenses %}<tr><td>{{ e.category }}<div class="muted small">{{ e.spent_on|dt }}</div></td><td class="num">{{ e.amount|money }}</td></tr>{% endfor %}
+    </tbody></table>
+    {% else %}<p class="muted">No expenses recorded.</p>{% endif %}
+  </section>
+</div>
+
+{% if announcements %}
+<section class="card">
+  <div class="card-head"><h2>Notice board</h2><a href="{{ url_for('notices.index') }}">All notices →</a></div>
+  {% for n in announcements %}
+  <article class="notice {{ 'pinned' if n.pinned }}"><h3>{% if n.pinned %}📌 {% endif %}{{ n.title }}</h3><p>{{ n.body|nl2br }}</p><div class="muted small">{{ n.created_at|dt }}</div></article>
+  {% endfor %}
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block title %}Import staff{% endblock %}
+{% block heading %}Import staff from CSV{% endblock %}
+{% block content %}
+<div class="card narrow">
+  <p>Upload a CSV with a header row: <code>center_code,staff_id,full_name,phone,role</code>. <code>role</code> is optional (member, accountant, welfare_officer, admin).</p>
+  <pre class="code">center_code,staff_id,full_name,phone,role
+C01,S0101,Ama Mensah,0241234567,accountant
+C01,S0102,Kofi Owusu,0207654321,member</pre>
+  <form method="post" enctype="multipart/form-data" class="form">{{ csrf() }}
+    <input type="file" name="csv" accept=".csv" required>
+    <button class="btn">Import</button>
+  </form>
+</div>
+{% if created %}
+<div class="card">
+  <h2>New accounts — share these temporary passwords privately</h2>
+  <table class="table compact"><thead><tr><th>Center</th><th>Staff ID</th><th>Name</th><th>Temporary password</th></tr></thead>
+  <tbody>{% for c, s, n, p in created %}<tr><td>{{ c }}</td><td>{{ s }}</td><td>{{ n }}</td><td><code>{{ p }}</code></td></tr>{% endfor %}</tbody></table>
+</div>
+{% endif %}
+{% endblock %}

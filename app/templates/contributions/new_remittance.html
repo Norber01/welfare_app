@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block title %}Record payment{% endblock %}
+{% block heading %}Record monthly welfare payment{% endblock %}
+{% block content %}
+<form method="post" enctype="multipart/form-data" class="form" id="remForm">{{ csrf() }}
+<div class="grid-2">
+  <section class="card">
+    <h2>Payment details — {{ center.code }} {{ center.name }}</h2>
+    <label>Month paid for <input type="month" name="period" value="{{ form.period }}" required></label>
+    <label>Date paid <input type="date" name="payment_date" value="{{ form.payment_date }}" max="{{ today.isoformat() }}" required></label>
+    <label>Payment method
+      <select name="payment_method" required><option value="">Select…</option>
+      {% for m in methods %}<option {{ 'selected' if form.payment_method == m }}>{{ m }}</option>{% endfor %}</select></label>
+    <label>Transaction / slip reference <input name="reference" value="{{ form.reference or '' }}" placeholder="e.g. MoMo transaction ID"></label>
+    <label>Proof of payment <small>(PDF or photo, max 8 MB)</small><input type="file" name="proof" accept=".pdf,.png,.jpg,.jpeg,.webp" required></label>
+    <label>Notes <textarea name="notes" rows="2">{{ form.notes or '' }}</textarea></label>
+  </section>
+  <section class="card">
+    <div class="card-head"><h2>Staff included</h2><span class="muted small">Monthly due: {{ due|money }}</span></div>
+    {% if staff %}
+    <table class="table compact">
+      <thead><tr><th><input type="checkbox" id="allBox" checked></th><th>Staff</th><th class="num">Amount</th></tr></thead>
+      <tbody>
+      {% for u in staff %}
+      <tr><td><input type="checkbox" class="inc" name="include_{{ u.id }}" {{ 'checked' if not form.get('csrf_token') or form.get('include_' ~ u.id) }}></td>
+        <td>{{ u.full_name }}<div class="muted small">{{ u.staff_id }}</div></td>
+        <td class="num"><input class="amt" type="number" step="0.01" min="0.01" name="amount_{{ u.id }}" value="{{ form.get('amount_' ~ u.id) or due }}"></td></tr>
+      {% endfor %}
+      </tbody>
+      <tfoot><tr><th></th><th>Total to be paid</th><th class="num" id="total">—</th></tr></tfoot>
+    </table>
+    {% else %}<p class="muted">No active staff at your center. <a href="{{ url_for('admin.edit_staff') }}">Add staff</a> first.</p>{% endif %}
+  </section>
+</div>
+<button class="btn">Save payment</button>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+  const cur = {{ currency|tojson }};
+  function recalc() {
+    let t = 0;
+    document.querySelectorAll('#remForm tbody tr').forEach(tr => {
+      const inc = tr.querySelector('.inc'), amt = tr.querySelector('.amt');
+      amt.disabled = !inc.checked;
+      if (inc.checked) t += parseFloat(amt.value || 0);
+    });
+    document.getElementById('total').textContent = cur + ' ' + t.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  }
+  document.getElementById('remForm').addEventListener('input', recalc);
+  const all = document.getElementById('allBox');
+  if (all) all.addEventListener('change', () => { document.querySelectorAll('.inc').forEach(b => b.checked = all.checked); recalc(); });
+  document.getElementById('remForm').addEventListener('submit', () => document.querySelectorAll('.amt').forEach(a => a.disabled = false));
+  if (document.getElementById('total')) recalc();
+</script>
+{% endblock %}

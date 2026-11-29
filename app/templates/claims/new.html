@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block title %}New claim{% endblock %}
+{% block heading %}Record a new claim{% endblock %}
+{% block content %}
+<div class="card narrow">
+  <p class="muted">Only welfare officials can record claims. The staff member's identity stays confidential; other staff will only see the type and amount.</p>
+  <form method="post" class="form">{{ csrf() }}
+    <label>Staff member
+      <input id="memberSearch" placeholder="Type a name, staff ID or center…" autocomplete="off">
+      <select name="member_id" id="memberSelect" required size="6">
+        {% for m in members %}<option value="{{ m.id }}" {{ 'selected' if form.member_id|string == m.id|string }}>{{ m.center.code }} · {{ m.full_name }} ({{ m.staff_id }})</option>{% endfor %}
+      </select>
+    </label>
+    <label>Claim type
+      <select name="claim_type" required><option value="">Select…</option>{% for t in types %}<option {{ 'selected' if form.claim_type == t }}>{{ t }}</option>{% endfor %}</select></label>
+    <label>Beneficiary / relationship <small>(confidential, e.g. "late mother")</small><input name="beneficiary_note" value="{{ form.beneficiary_note or '' }}"></label>
+    <label>Date of event <input type="date" name="event_date" value="{{ form.event_date or '' }}"></label>
+    <label>Approved amount ({{ currency }}) <input type="number" step="0.01" min="0.01" name="amount_approved" value="{{ form.amount_approved or '' }}" required></label>
+    <label>Officer notes <small>(confidential)</small><textarea name="officer_notes" rows="3">{{ form.officer_notes or '' }}</textarea></label>
+    <button class="btn">Approve &amp; send to accountant</button>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  const s = document.getElementById('memberSearch'), sel = document.getElementById('memberSelect');
+  s.addEventListener('input', () => {
+    const q = s.value.toLowerCase();
+    [...sel.options].forEach(o => o.hidden = q && !o.text.toLowerCase().includes(q));
+  });
+</script>
+{% endblock %}

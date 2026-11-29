@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge %}
+{% block title %}Center payments{% endblock %}
+{% block heading %}Center payments{% endblock %}
+{% block content %}
+<form method="get" class="toolbar filters">
+  {% if current_user.is_officer or current_user.is_accountant %}
+  <select name="center"><option value="">All centers</option>{% for c in centers %}<option value="{{ c.id }}" {{ 'selected' if c.id == center_id }}>{{ c.code }} — {{ c.name }}</option>{% endfor %}</select>
+  {% endif %}
+  <input type="month" name="period" value="{{ period or '' }}">
+  <select name="status"><option value="">Any status</option>{% for s in ['pending','verified','rejected'] %}<option value="{{ s }}" {{ 'selected' if s == status }}>{{ s|capitalize }}</option>{% endfor %}</select>
+  <button class="btn btn-ghost">Filter</button>
+  {% if current_user.is_accountant %}<a class="btn" href="{{ url_for('contributions.new_remittance') }}">➕ Record payment</a>{% endif %}
+</form>
+{% if not (current_user.is_officer or current_user.is_accountant) %}<p class="muted">Showing payments made by your center ({{ current_user.center.code }}). See the <a href="{{ url_for('main.compliance') }}">payment tracker</a> for all centers.</p>{% endif %}
+<div class="card"><div class="table-wrap">
+<table class="table">
+  <thead><tr><th>Month</th><th>Center</th><th>Paid on</th><th>Method / Ref</th><th class="num">Staff</th><th class="num">Amount</th><th>Proof</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+  {% for r in items %}
+  <tr><td>{{ r.period|period }}</td><td><b>{{ r.center.code }}</b> <span class="muted small">{{ r.center.name }}</span></td><td>{{ r.payment_date|dt }}</td>
+    <td>{{ r.payment_method }}<div class="muted small">{{ r.reference }}</div></td><td class="num">{{ r.lines.count() }}</td>
+    <td class="num">{{ r.amount|money }}</td><td>{% if r.proof_file %}📎{% endif %}</td><td>{{ status_badge(r.status) }}</td>
+    <td><a href="{{ url_for('contributions.remittance_detail', rid=r.id) }}">View</a></td></tr>
+  {% else %}<tr><td colspan="9" class="muted">No payments found.</td></tr>{% endfor %}
+  </tbody>
+</table></div></div>
+{% endblock %}

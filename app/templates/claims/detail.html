@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge, csrf %}
+{% block title %}Claim {{ claim.ref }}{% endblock %}
+{% block heading %}Claim {{ claim.ref }}{% endblock %}
+{% block content %}
+<a href="{{ url_for('claims.index') }}" class="back">← All claims</a>
+<div class="grid-2">
+<section class="card">
+  <div class="card-head"><h2>{{ claim.claim_type }}</h2>{{ status_badge(claim.status) }}</div>
+  <dl class="kv">
+    <dt>Reference</dt><dd><code>{{ claim.ref }}</code></dd>
+    {% if confidential %}
+      <dt>Staff member 🔒</dt><dd>{{ claim.member.full_name }} · {{ claim.member.staff_id }} · {{ claim.member.center.code }} {{ claim.member.center.name }}</dd>
+      <dt>Phone 🔒</dt><dd>{{ claim.member.phone or '—' }}</dd>
+      {% if claim.beneficiary_note %}<dt>Beneficiary 🔒</dt><dd>{{ claim.beneficiary_note }}</dd>{% endif %}
+      {% if claim.event_date %}<dt>Event date</dt><dd>{{ claim.event_date|dt }}</dd>{% endif %}
+      {% if claim.officer_notes %}<dt>Notes 🔒</dt><dd>{{ claim.officer_notes|nl2br }}</dd>{% endif %}
+      <dt>Approved by</dt><dd>{{ claim.created_by.full_name if claim.created_by }}</dd>
+    {% else %}
+      <dt>Beneficiary</dt><dd class="muted">Confidential</dd>
+    {% endif %}
+    <dt>Approved on</dt><dd>{{ claim.created_at|dt }}</dd>
+    <dt>Amount approved</dt><dd class="strong">{{ claim.amount_approved|money }}</dd>
+    {% if claim.status == 'paid' %}
+      <dt>Amount paid</dt><dd class="strong">{{ claim.amount_paid|money }}</dd>
+      <dt>Paid on</dt><dd>{{ claim.paid_on|dt }} · {{ claim.payment_method }}</dd>
+      {% if confidential or current_user.is_accountant %}
+        <dt>Payment ref</dt><dd>{{ claim.payment_reference or '—' }}</dd>
+        <dt>Paid by</dt><dd>{{ claim.paid_by.full_name if claim.paid_by }}</dd>
+        <dt>Proof</dt><dd>{% if claim.payment_proof_file %}<a target="_blank" href="{{ url_for('main.uploaded_file', filename=claim.payment_proof_file) }}">📎 {{ claim.payment_proof_original_name }}</a>{% endif %}</dd>
+      {% endif %}
+    {% endif %}
+  </dl>
+  {% if confidential and claim.status == 'awaiting_payment' %}
+  <form method="post" action="{{ url_for('claims.cancel', cid=claim.id) }}" class="inline" data-confirm="Cancel this claim?">{{ csrf() }}
+    <input name="reason" placeholder="Reason for cancelling"> <button class="btn btn-ghost btn-sm">Cancel claim</button></form>
+  {% endif %}
+</section>
+
+{% if current_user.is_accountant and claim.status == 'awaiting_payment' %}
+<section class="card">
+  <h2>Record payment</h2>
+  <p class="muted small">The welfare office will give you the payee details for {{ claim.ref }}. Record the payment here with proof.</p>
+  <form method="post" action="{{ url_for('claims.pay', cid=claim.id) }}" enctype="multipart/form-data" class="form">{{ csrf() }}
+    <label>Amount paid <input type="number" step="0.01" min="0.01" name="amount_paid" value="{{ claim.amount_approved }}" required></label>
+    <label>Date paid <input type="date" name="paid_on" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}" required></label>
+    <label>Method <select name="payment_method" required>{% for m in methods %}<option>{{ m }}</option>{% endfor %}</select></label>
+    <label>Transaction reference <input name="payment_reference"></label>
+    <label>Proof of payment <input type="file" name="proof" accept=".pdf,.png,.jpg,.jpeg,.webp" required></label>
+    <button class="btn">Save payment</button>
+  </form>
+</section>
+{% endif %}
+</div>
+{% endblock %}

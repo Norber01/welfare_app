@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block title %}Notice board{% endblock %}
+{% block heading %}Notice board{% endblock %}
+{% block content %}
+{% if current_user.is_officer %}
+<details class="card" {{ 'open' if not items }}>
+  <summary><b>➕ Post a notice</b></summary>
+  <form method="post" action="{{ url_for('notices.new') }}" class="form">{{ csrf() }}
+    <label>Title <input name="title" required maxlength="200"></label>
+    <label>Message <textarea name="body" rows="4" required></textarea></label>
+    <label class="check"><input type="checkbox" name="pinned"> Pin to top</label>
+    <button class="btn">Post notice</button>
+  </form>
+</details>
+{% endif %}
+{% for n in items %}
+<article class="card notice {{ 'pinned' if n.pinned }}">
+  <h3>{% if n.pinned %}📌 {% endif %}{{ n.title }}</h3>
+  <p>{{ n.body|nl2br }}</p>
+  <div class="row-between"><span class="muted small">{{ n.created_at|dt }} · {{ n.created_by.full_name if n.created_by }}</span>
+  {% if current_user.is_officer %}<form method="post" action="{{ url_for('notices.delete', nid=n.id) }}" data-confirm="Remove this notice?">{{ csrf() }}<button class="btn btn-ghost btn-sm">Remove</button></form>{% endif %}</div>
+</article>
+{% else %}<div class="card empty"><p class="muted">No notices yet.</p></div>{% endfor %}
+{% endblock %}

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Log in{% endblock %}
+{% block public %}
+<div class="auth-wrap">
+  <div class="auth-card">
+    <div class="brand center"><div class="brand-mark">W</div></div>
+    <h1>{{ org_name }}</h1>
+    <p class="muted">Log in with your Center ID and Staff ID</p>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for cat, msg in messages %}<div class="alert alert-{{ cat }}">{{ msg }}</div>{% endfor %}
+    {% endwith %}
+    <form method="post" class="form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Center ID
+        <select name="center_code" required>
+          <option value="">Select your center…</option>
+          {% for c in centers %}<option value="{{ c.code }}" {{ 'selected' if request.form.center_code == c.code }}>{{ c.code }} — {{ c.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Staff ID <input name="staff_id" required autocomplete="username" value="{{ request.form.staff_id or '' }}" placeholder="e.g. S0101"></label>
+      <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
+      <label class="check"><input type="checkbox" name="remember"> Keep me logged in on this device</label>
+      <button class="btn btn-block">Log in</button>
+    </form>
+    <p class="muted small">Forgot your password? Ask your center accountant or a welfare official to reset it.</p>
+  </div>
+</div>
+{% endblock %}

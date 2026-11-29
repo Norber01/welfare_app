@@ -1,0 +1,20 @@
+{# Simple dependency-free bar chart: money in vs money out per month. Expects `trend`. #}
+{% set ns = namespace(max=1) %}
+{% for t in trend %}{% set out = t.claims + t.expenses %}{% if t.income > ns.max %}{% set ns.max = t.income %}{% endif %}{% if out > ns.max %}{% set ns.max = out %}{% endif %}{% endfor %}
+<div class="chart">
+  <div class="chart-legend"><span class="key key-in"></span> Money in (verified) <span class="key key-claims"></span> Claims paid <span class="key key-exp"></span> Expenses</div>
+  <div class="bars">
+    {% for t in trend %}
+    <div class="bar-group" title="{{ t.period|period }} — In: {{ t.income|money }} · Claims: {{ t.claims|money }} · Expenses: {{ t.expenses|money }}">
+      <div class="bar-pair">
+        <div class="bar bar-in" style="height: {{ (t.income / ns.max * 100)|round(1) }}%"></div>
+        <div class="bar bar-out">
+          <div class="seg seg-exp" style="height: {{ (t.expenses / ns.max * 100)|round(1) }}%"></div>
+          <div class="seg seg-claims" style="height: {{ (t.claims / ns.max * 100)|round(1) }}%"></div>
+        </div>
+      </div>
+      <div class="bar-label">{{ (t.period|period)[:3] }}</div>
+    </div>
+    {% endfor %}
+  </div>
+</div>

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Cash book{% endblock %}
+{% block heading %}Cash book{% endblock %}
+{% block content %}
+<p class="muted">Every verified payment into the fund and every cedi paid out, with a running balance. Claim beneficiaries are not shown — only the claim reference and type.</p>
+<div class="card">
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>Date</th><th>Entry</th><th>Details</th><th class="num">In</th><th class="num">Out</th><th class="num">Balance</th></tr></thead>
+    <tbody>
+    {% for e in entries %}
+      <tr><td>{{ e.date|dt }}</td><td><span class="tag tag-{{ e.kind }}">{{ {'in': 'Dues', 'claim': 'Claim', 'expense': 'Expense'}[e.kind] }}</span> {{ e.label }}</td>
+      <td class="muted">{{ e.detail }}</td>
+      <td class="num pos">{% if e.amount > 0 %}{{ e.amount|money }}{% endif %}</td>
+      <td class="num neg">{% if e.amount < 0 %}{{ (-e.amount)|money }}{% endif %}</td>
+      <td class="num"><b>{{ e.balance|money }}</b></td></tr>
+    {% else %}<tr><td colspan="6" class="muted">No transactions yet.</td></tr>{% endfor %}
+    <tr class="muted"><td colspan="5">Opening balance</td><td class="num">{{ opening|money }}</td></tr>
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}
