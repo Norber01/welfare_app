@@ -48,9 +48,12 @@ async function handleAuth(user) {
     render();
   } catch (e) {
     console.error(e);
+    const denied = String(e?.code || '').includes('permission-denied');
     $('#app').innerHTML = `<div class="auth-wrap"><div class="auth-card"><div class="alert alert-danger">${esc(friendlyError(e))}</div>
-      <button class="btn btn-block" id="retry">Try again</button></div></div>`;
+      ${denied ? '<p class="small muted">The database refused to load your profile. This usually means the security rules in Firebase (Firestore Database → Rules) are not the latest <code>firestore.rules</code> — ask a committee member to publish them again.</p>' : ''}
+      <div class="btn-row"><button class="btn" id="retry">Try again</button><button class="btn btn-ghost" id="errLogout">Log out</button></div></div></div>`;
     $('#retry').onclick = () => location.reload();
+    $('#errLogout').onclick = () => logout().then(() => location.reload());
   }
 }
 
