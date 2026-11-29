@@ -85,6 +85,12 @@ const parseAmount = (v, label = 'Amount', allowZero = false) => {
   return n;
 };
 const centerName = (code) => S.centers.find((c) => c.id === code)?.name || code;
+// A center's code (its login password for members/accountants) can be edited by the committee,
+// so it is stored separately from the center's permanent internal id.
+const codeOf = (id) => S.centers.find((c) => c.id === id)?.code || id;
+// Codes are only shown to the committee; everyone else sees center names.
+const clabel = (id) => (COMMITTEE_ROLES.includes(S.me?.role) ? `${codeOf(id)} — ${centerName(id)}` : centerName(id));
+const ctag = (id) => (COMMITTEE_ROLES.includes(S.me?.role) ? codeOf(id) : centerName(id));
 const byId = (arr, id) => arr.find((x) => x.id === id);
 
 function badge(status) {
@@ -128,6 +134,7 @@ function onSubmit(form, handler) {
     if (btn) btn.disabled = true;
     try {
       await handler(new FormData(form), ev.submitter);
+      document.dispatchEvent(new CustomEvent('form-saved'));
     } catch (e) {
       console.error(e);
       toast(friendlyError(e), 'danger');
@@ -316,7 +323,7 @@ function formatArticle(text) {
 }
 
 export {
-  S, MONTHS, ROLES, COMMITTEE_ROLES, roleOf, roleLabel, centerPassword, isCommittee, CLAIM_TYPES, EXPENSE_CATEGORIES, PAYMENT_METHODS, EMAIL_DOMAIN,
+  S, MONTHS, ROLES, COMMITTEE_ROLES, codeOf, clabel, ctag, roleOf, roleLabel, centerPassword, isCommittee, CLAIM_TYPES, EXPENSE_CATEGORIES, PAYMENT_METHODS, EMAIL_DOMAIN,
   $, $$, esc, money, cents, sumBy, todayISO, currentPeriod, shiftPeriod, periodLabel, periodsOfYear, fmtDate, fmtDateTime, nl2br,
   nowISO, firstName, memberKey, loginKey, newCode, makeEmail, parseAmount, centerName, byId, badge, stat, options, toast,
   friendlyError, onSubmit, modal, audit, readProof, fundSummary, centerPeriodStatus, complianceMatrix, monthReport,

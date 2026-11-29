@@ -24,8 +24,11 @@ jobs:
             echo "project=$(echo "$SA" | jq -r .project_id)" >> "$GITHUB_OUTPUT"
           fi
 
+      # Needs the deploy key to have the "Firebase Rules Admin" and "Service Usage Consumer" roles
+      # (see FIREBASE_SETUP.md). If it doesn't, paste firestore.rules in the Firebase console instead.
       - name: Publish database security rules
         if: steps.key.outputs.ready == 'true'
+        continue-on-error: true
         env:
           SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |

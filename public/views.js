@@ -7,7 +7,7 @@ import {
   doc, getDoc, getDocs, setDoc, updateDoc, collection, query, where, onSnapshot, writeBatch,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import {
-  ctx, S, ROLES, COMMITTEE_ROLES, roleOf, roleLabel, centerPassword, isCommittee, PAYMENT_METHODS, $, $$, esc, money, todayISO, currentPeriod, shiftPeriod, periodLabel, fmtDate,
+  ctx, S, ROLES, COMMITTEE_ROLES, codeOf, clabel, ctag, roleOf, roleLabel, centerPassword, isCommittee, PAYMENT_METHODS, $, $$, esc, money, todayISO, currentPeriod, shiftPeriod, periodLabel, fmtDate,
   fmtDateTime, nl2br, nowISO, firstName, memberKey, loginKey, newCode, makeEmail, parseAmount, badge, stat, options, toast, friendlyError,
   onSubmit, audit, readProof, fundSummary, centerPeriodStatus, complianceMatrix, monthReport, yearTrend, memberLines,
   memberTotal, trendChart, sumBy, byId, isAdmin, isOfficer, isAccountant, balanceAt, opening, centerName,
@@ -56,9 +56,19 @@ async function handleAuth(user) {
 
 const docsOf = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 let renderTimer = null;
+// Live pages refresh when data changes, but never while someone is part-way through filling in a
+// form on the page (that would wipe what they typed or the file they attached).
+let formDirty = false;
+document.addEventListener('input', (e) => { if (e.target.closest('#content form') && !e.target.closest('form[data-filter]')) formDirty = true; }, true);
+document.addEventListener('change', (e) => { if (e.target.closest('#content form') && !e.target.closest('form[data-filter]')) formDirty = true; }, true);
+document.addEventListener('form-saved', () => { formDirty = false; scheduleRender(); });
 function scheduleRender() {
   clearTimeout(renderTimer);
-  renderTimer = setTimeout(() => { if (currentView?.live) render(); else updateChrome(); }, 60);
+  renderTimer = setTimeout(() => {
+    if (!currentView?.live) return updateChrome();
+    if (formDirty) { renderTimer = setTimeout(scheduleRender, 1500); return; } // try again once the form is saved or left
+    render();
+  }, 60);
 }
 function sub(ref, apply) {
   return new Promise((resolve) => {
@@ -135,12 +145,13 @@ export async function createStaffAccount({ centerId, surname, otherNames = '', l
   const method = role === 'committee' ? 'password' : 'center';
   const code = method === 'password' ? newCode() : null;
   const email = makeEmail(key);
-  const cred = await createUserWithEmailAndPassword(ctx.secondaryAuth, email, code || centerPassword(centerId));
+  const pwCode = codeOf(centerId);
+  const cred = await createUserWithEmailAndPassword(ctx.secondaryAuth, email, code || centerPassword(pwCode));
   await signOut(ctx.secondaryAuth);
   const b = writeBatch(db());
   b.set(doc(db(), 'users', cred.user.uid), { memberKey: key, role, centerId, active, mustChange: false, fullName, loginName });
   b.set(doc(db(), 'members', key), { loginName, surname, otherNames, centerId, fullName, phone, role, active, uid: cred.user.uid, joinedOn: todayISO(), createdAt: nowISO() });
-  b.set(doc(db(), 'logins', key), { email, centerId, method });
+  b.set(doc(db(), 'logins', key), { email, centerId, method, ...(method === 'center' ? { pwCode } : {}) });
   await b.commit();
   if (recount) await recountStaff(centerId);
   await audit('staff.create', `${fullName} added at ${centerId} as ${ROLES[role]}`);
@@ -152,7 +163,8 @@ export async function resetStaffPassword(member) {
   const method = roleOf(member.role) === 'committee' ? 'password' : 'center';
   const code = method === 'password' ? newCode() : null;
   const email = makeEmail(member.id);
-  const cred = await createUserWithEmailAndPassword(ctx.secondaryAuth, email, code || centerPassword(member.centerId));
+  const pwCode = codeOf(member.centerId);
+  const cred = await createUserWithEmailAndPassword(ctx.secondaryAuth, email, code || centerPassword(pwCode));
   await signOut(ctx.secondaryAuth);
   const old = await getDoc(doc(db(), 'users', member.uid));
   const b = writeBatch(db());
@@ -162,7 +174,7 @@ export async function resetStaffPassword(member) {
   });
   if (old.exists()) b.delete(doc(db(), 'users', member.uid));
   b.update(doc(db(), 'members', member.id), { uid: cred.user.uid });
-  b.set(doc(db(), 'logins', member.id), { email, centerId: member.centerId, method });
+  b.set(doc(db(), 'logins', member.id), { email, centerId: member.centerId, method, ...(method === 'center' ? { pwCode } : {}) });
   await b.commit();
   await audit('staff.reset_password', `Login reset for ${member.fullName} (${member.centerId})`);
   return { method, code, loginName: member.loginName };
@@ -289,7 +301,7 @@ function shell(view) {
       <div class="topbar-title">${esc(view.title || '')}</div>
       <div class="user-chip" tabindex="0">
         <div class="avatar">${esc((S.me.fullName || '?')[0])}</div>
-        <div class="user-meta"><div class="user-name">${esc(S.me.fullName)}</div><div class="user-sub">${esc(S.me.centerId)} · ${esc(roleLabel(S.me.role))}</div></div>
+        <div class="user-meta"><div class="user-name">${esc(S.me.fullName)}</div><div class="user-sub">${esc(ctag(S.me.centerId))} · ${esc(roleLabel(S.me.role))}</div></div>
         <div class="user-menu">${isAccountant() || isCommittee() ? '<a href="#/password">Set my own password</a>' : ''}<a href="#" id="logoutBtn">Log out</a></div>
       </div>
     </header>
@@ -298,6 +310,7 @@ function shell(view) {
   </div></div>`;
 }
 function paint(view) {
+  formDirty = false;
   document.title = `${view.title || 'Welfare'} · ${S.pub?.orgName || 'Welfare Portal'}`;
   $('#app').innerHTML = S.me && !S.me.mustChange ? shell(view) : `<div class="auth-wrap"><div class="auth-card wide">${view.html}</div></div>`;
   const menu = $('#menuBtn');
@@ -345,7 +358,7 @@ async function loggedOutPage() {
     <p class="muted">Choose your center, type your surname, and enter your <b>center code</b> as the password.</p>
     ${notice ? `<div class="alert alert-info">${esc(notice)}</div>` : ''}
     <form class="form" id="loginForm">
-      <label>Center <select name="center" required>${options(centers.map((c) => [c.id, `${c.id} — ${c.name}`]), localStorage.getItem('lastCenter') || '', 'Select your center…')}</select></label>
+      <label>Center <select name="center" required>${options(centers.map((c) => [c.id, c.name]), localStorage.getItem('lastCenter') || '', 'Select your center…')}</select></label>
       <label>Surname <input name="staff" required autocomplete="username" placeholder="e.g. Mensah" autocapitalize="words"></label>
       <label>Password <small>(your center code, e.g. GH0101 — or your own password if you set one)</small><input type="password" name="password" required autocomplete="current-password" autocapitalize="characters"></label>
       <label class="check"><input type="checkbox" name="remember" checked> Keep me logged in on this device</label>
@@ -439,7 +452,7 @@ function setupPage() {
       const b = writeBatch(d);
       b.set(doc(d, 'config', 'public'), { orgName: f.get('org').trim(), currency: f.get('currency').trim(), setupAt: nowISO() });
       b.set(doc(d, 'config', 'finance'), { monthlyDue: parseAmount(f.get('due'), 'Monthly contribution'), openingBalance: parseAmount(f.get('opening') || 0, 'Opening balance', true) });
-      list.forEach((c) => b.set(doc(d, 'centers', c.code), { name: c.name, location: '', active: true, staffCount: c.code === adminCenter ? 1 : 0 }));
+      list.forEach((c) => b.set(doc(d, 'centers', c.code), { code: c.code, name: c.name, location: '', active: true, staffCount: c.code === adminCenter ? 1 : 0 }));
       b.set(doc(d, 'users', uid), { memberKey: key, role: 'committee', centerId: adminCenter, active: true, mustChange: false, fullName, loginName });
       b.set(doc(d, 'members', key), { loginName, surname, otherNames, centerId: adminCenter, fullName, phone: '', role: 'committee', active: true, uid, joinedOn: todayISO(), createdAt: nowISO() });
       b.set(doc(d, 'logins', key), { email, centerId: adminCenter, method: 'password' });
@@ -520,7 +533,7 @@ function dashboardPage() {
     title: 'Dashboard',
     html: `
     <div class="welcome"><div><h1>Hello, ${esc(firstName(S.me.fullName))} 👋</h1>
-      <p class="muted">${esc(S.me.centerId)} — ${esc(centerName(S.me.centerId))}</p></div>
+      <p class="muted">${esc(clabel(S.me.centerId))}</p></div>
       ${isAccountant() || isCommittee() ? '<a class="btn" href="#/payments/new">➕ Record a payment</a>' : ''}
       ${isOfficer() ? '<a class="btn" href="#/claims/new">➕ New claim</a>' : ''}
     </div>
@@ -546,12 +559,12 @@ function dashboardPage() {
         </dl>
         <div class="progress-wrap"><div class="progress-label"><span>${report.paidCenters} of ${report.centers.length} centers paid</span><span>${Math.round(report.rate)}% collected</span></div>
           <div class="progress"><div style="width:${Math.min(100, report.rate)}%"></div></div></div>
-        ${myRow ? `<p class="small">Your center (${esc(myRow.center.id)}) for ${esc(periodLabel(last))}: ${badge(myRow.status)} ${money(myRow.paid)} of ${money(myRow.expected)}</p>` : ''}
+        ${myRow ? `<p class="small">Your center (${esc(ctag(myRow.center.id))}) for ${esc(periodLabel(last))}: ${badge(myRow.status)} ${money(myRow.paid)} of ${money(myRow.expected)}</p>` : ''}
       </section>
     </div>
     <section class="card"><div class="card-head"><h2>Center payments · ${esc(periodLabel(last))}</h2><a href="#/tracker">Full-year tracker →</a></div>
       <div class="center-grid">${report.centers.map((r) => `<a class="center-tile st-${r.status}" href="#/payments?center=${esc(r.center.id)}&period=${last}">
-        <div class="ct-code">${esc(r.center.id)}</div><div class="ct-name">${esc(r.center.name)}</div><div class="ct-amt">${money(r.paid)}</div>${badge(r.status)}</a>`).join('')}</div>
+        <div class="ct-code">${esc(ctag(r.center.id))}</div>${isCommittee() ? `<div class="ct-name">${esc(r.center.name)}</div>` : ''}<div class="ct-amt">${money(r.paid)}</div>${badge(r.status)}</a>`).join('')}</div>
     </section>
     <div class="grid-3">
       <section class="card"><div class="card-head"><h2>My recent contributions</h2><a href="#/mine">Statement →</a></div>
@@ -587,7 +600,7 @@ function minePage({ q }) {
       <span class="spacer"></span><button type="button" class="btn btn-ghost" onclick="window.print()">🖨️ Print statement</button>
     </form>
     <div class="print-only print-head"><h2>${esc(S.pub.orgName)} — Contribution statement</h2>
-      <p>${esc(S.me.fullName)} · ${esc(S.me.centerId)} ${esc(centerName(S.me.centerId))} · ${esc(year || 'All years')} · Printed ${fmtDate(todayISO())}</p></div>
+      <p>${esc(S.me.fullName)} · ${esc(clabel(S.me.centerId))} · ${esc(year || 'All years')} · Printed ${fmtDate(todayISO())}</p></div>
     <div class="stats">
       ${stat('Total recorded', money(sumBy(live, (l) => l.amount)), year || 'All years', 'tone-primary')}
       ${stat('Verified by welfare office', money(sumBy(live.filter((l) => l.rem.status === 'verified'), (l) => l.amount)))}
@@ -617,7 +630,7 @@ function paymentsPage({ q }) {
     title: 'Center payments',
     html: `
     <form class="toolbar filters" data-filter="payments">
-      ${canSeeAll ? `<select name="center">${options(S.centers.map((c) => [c.id, `${c.id} — ${c.name}`]), center, 'All centers')}</select>` : ''}
+      ${canSeeAll ? `<select name="center">${options(S.centers.map((c) => [c.id, clabel(c.id)]), center, 'All centers')}</select>` : ''}
       <input type="month" name="period" value="${esc(period)}">
       <select name="status">${options([['pending', 'Pending'], ['verified', 'Verified'], ['rejected', 'Rejected']], status, 'Any status')}</select>
       <button class="btn btn-ghost" type="submit">Filter</button>
@@ -625,8 +638,8 @@ function paymentsPage({ q }) {
     </form>
     <div class="card"><div class="table-wrap"><table class="table">
       <thead><tr><th>Month</th><th>Center</th><th>Paid on</th><th>Method / Ref</th><th class="num">Staff</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead>
-      <tbody>${items.map((r) => `<tr><td>${esc(periodLabel(r.period))}</td><td><b>${esc(r.centerId)}</b> <span class="muted small">${esc(centerName(r.centerId))}</span></td>
-        <td>${fmtDate(r.paymentDate)}</td><td>${esc(r.method)}<div class="muted small">${esc(r.reference)}</div></td><td class="num">${(r.lines || []).length}</td>
+      <tbody>${items.map((r) => `<tr><td>${esc(periodLabel(r.period))}</td><td><b>${esc(clabel(r.centerId))}</b></td>
+        <td>${fmtDate(r.paymentDate)}</td><td>${esc(r.method)}<div class="muted small">${esc(r.reference)}</div></td><td class="num">${r.staffPaying ?? (r.lines || []).length}</td>
         <td class="num">${money(r.amount)}</td><td>${badge(r.status)}</td><td><a href="#/payments/${r.id}">View</a></td></tr>`).join('')
         || '<tr><td colspan="8" class="muted">No payments found.</td></tr>'}</tbody>
     </table></div></div>`,
@@ -643,9 +656,9 @@ function newPaymentPage({ q }) {
     html: `<form class="form" id="remForm">
     <div class="grid-2">
       <section class="card">${isCommittee()
-        ? `<label>Center <select id="centerPick">${options(S.centers.filter((c) => c.active !== false).map((c) => [c.id, `${c.id} — ${c.name}`]), centerId)}</select></label>
+        ? `<label>Center <select id="centerPick">${options(S.centers.filter((c) => c.active !== false).map((c) => [c.id, clabel(c.id)]), centerId)}</select></label>
            <p class="small muted">As a committee member, payments you record are marked verified straight away.</p>`
-        : `<h2>Payment details — ${esc(centerId)} ${esc(centerName(centerId))}</h2>`}
+        : `<h2>Payment details — ${esc(clabel(centerId))}</h2>`}
         <label>Month paid for <input type="month" name="period" value="${shiftPeriod(currentPeriod(), -1)}" required></label>
         <label>Date paid <input type="date" name="paymentDate" value="${todayISO()}" max="${todayISO()}" required></label>
         <label>Payment method <select name="method" required>${options(PAYMENT_METHODS, '', 'Select…')}</select></label>
@@ -653,12 +666,17 @@ function newPaymentPage({ q }) {
         <label>Proof of payment <small>(photo or PDF — photos are compressed automatically)</small><input type="file" name="proof" accept="image/*,application/pdf" required></label>
         <label>Notes <textarea name="notes" rows="2"></textarea></label>
       </section>
-      <section class="card"><div class="card-head"><h2>Staff included</h2><span class="muted small">Monthly due: ${money(due)}</span></div>
-        ${staff.length ? `<table class="table compact"><thead><tr><th><input type="checkbox" id="allBox" checked></th><th>Staff</th><th class="num">Amount</th></tr></thead>
-          <tbody>${staff.map((m) => `<tr data-key="${esc(m.id)}"><td><input type="checkbox" class="inc" checked></td><td>${esc(m.fullName)}</td>
-            <td class="num"><input class="amt" type="number" step="0.01" min="0.01" value="${due}"></td></tr>`).join('')}</tbody>
-          <tfoot><tr><th></th><th>Total to be paid</th><th class="num" id="total">—</th></tr></tfoot></table>`
-          : `<p class="muted">No members registered at ${esc(centerId)} yet. <a href="#/staff/new${isCommittee() ? `?center=${esc(centerId)}` : ''}">Add members</a> first.</p>`}
+      <section class="card"><h2>Amount</h2>
+        <div class="row">
+          <label class="grow">Number of staff paying <input type="number" name="count" min="1" step="1" value="${Math.max(staff.length, 1)}" required inputmode="numeric"></label>
+          <label class="grow">Amount per staff (${esc(S.pub.currency)}) <input type="number" name="perStaff" min="0.01" step="0.01" value="${due}" required inputmode="decimal"></label>
+        </div>
+        <div class="pay-total"><span>Total paid</span><b id="total">—</b></div>
+        ${staff.length ? `<details class="who-paid" open><summary><b>Who paid</b> <span class="muted small">— ticked people get this month credited to them (<span id="tickCount"></span> ticked)</span></summary>
+          <div class="btn-row" style="margin:.5rem 0"><button type="button" class="btn btn-ghost btn-sm" id="tickAll">Tick all</button><button type="button" class="btn btn-ghost btn-sm" id="tickNone">Untick all</button></div>
+          <div class="tick-list">${staff.map((m) => `<label class="check"><input type="checkbox" class="inc" data-key="${esc(m.id)}" checked> ${esc(m.fullName)}</label>`).join('')}</div>
+          <p class="muted small">Staff not yet registered in the app can still be counted in the number above.</p></details>`
+          : `<p class="muted small">No members registered at ${esc(clabel(centerId))} yet, so the payment can't be credited to individuals. <a href="#/staff/new${isCommittee() ? `?center=${esc(centerId)}` : ''}">Add members</a> to fix that.</p>`}
       </section>
     </div>
     <button class="btn" type="submit">Save payment</button></form>`,
@@ -666,14 +684,20 @@ function newPaymentPage({ q }) {
       const form = $('#remForm', root);
       const pick = $('#centerPick', root);
       if (pick) pick.addEventListener('change', () => go(`payments/new?center=${encodeURIComponent(pick.value)}`));
+      const countEl = $('[name=count]', form), perEl = $('[name=perStaff]', form);
+      const ticks = () => $$('.inc', form);
       const recalc = () => {
-        let t = 0;
-        $$('tbody tr', form).forEach((tr) => { const inc = $('.inc', tr), amt = $('.amt', tr); amt.disabled = !inc.checked; if (inc.checked) t += Number(amt.value || 0); });
-        const tot = $('#total', form); if (tot) tot.textContent = money(t);
+        const n = Math.max(0, Math.floor(Number(countEl.value) || 0));
+        const total = (Math.round(n * (Number(perEl.value) || 0) * 100)) / 100;
+        $('#total', form).textContent = `${n} × ${money(Number(perEl.value) || 0)} = ${money(total)}`;
+        const tc = $('#tickCount', form); if (tc) tc.textContent = ticks().filter((t) => t.checked).length;
       };
+      // ticking people keeps the number of staff in step (it can still be typed higher)
+      const syncCount = () => { countEl.value = Math.max(1, ticks().filter((t) => t.checked).length); recalc(); };
+      ticks().forEach((t) => t.addEventListener('change', syncCount));
+      $('#tickAll', form)?.addEventListener('click', () => { ticks().forEach((t) => { t.checked = true; }); syncCount(); });
+      $('#tickNone', form)?.addEventListener('click', () => { ticks().forEach((t) => { t.checked = false; }); recalc(); });
       form.addEventListener('input', recalc);
-      const all = $('#allBox', form);
-      if (all) all.addEventListener('change', () => { $$('.inc', form).forEach((b) => { b.checked = all.checked; }); recalc(); });
       recalc();
       onSubmit(form, async (f) => {
         const period = f.get('period');
@@ -681,19 +705,20 @@ function newPaymentPage({ q }) {
         const paymentDate = f.get('paymentDate');
         if (!paymentDate || paymentDate > todayISO()) throw new Error('Payment date cannot be in the future.');
         if (!PAYMENT_METHODS.includes(f.get('method'))) throw new Error('Choose a payment method.');
+        const count = Math.floor(Number(f.get('count')));
+        if (!(count >= 1)) throw new Error('Enter the number of staff paying.');
+        const perStaff = parseAmount(f.get('perStaff'), 'Amount per staff');
         const lines = [];
-        $$('tbody tr', form).forEach((tr) => {
-          if (!$('.inc', tr).checked) return;
-          const m = byId(S.members, tr.dataset.key);
-          const amount = parseAmount($('.amt', tr).value, `Amount for ${m.fullName}`);
+        ticks().filter((t) => t.checked).forEach((t) => {
+          const m = byId(S.members, t.dataset.key);
           const dup = S.remittances.some((r) => r.status !== 'rejected' && r.period === period && (r.memberKeys || []).includes(m.id));
-          if (dup) throw new Error(`${m.fullName} already has a contribution recorded for ${periodLabel(period)}.`);
-          lines.push({ memberKey: m.id, name: m.fullName, loginName: m.loginName, amount });
+          if (dup) throw new Error(`${m.fullName} already has a contribution recorded for ${periodLabel(period)}. Untick them.`);
+          lines.push({ memberKey: m.id, name: m.fullName, loginName: m.loginName, amount: perStaff });
         });
-        if (!lines.length) throw new Error('Tick at least one staff member included in this payment.');
+        if (lines.length > count) throw new Error(`You ticked ${lines.length} people but the number of staff is ${count}.`);
         const proof = await readProof(f.get('proof'));
         if (!proof) throw new Error('Please attach proof of payment (receipt, bank slip or MoMo screenshot).');
-        const amount = sumBy(lines, (l) => l.amount);
+        const amount = Math.round(count * perStaff * 100) / 100;
         const d = db();
         const pref = doc(collection(d, 'proofs'));
         const rref = doc(collection(d, 'remittances'));
@@ -701,13 +726,13 @@ function newPaymentPage({ q }) {
         const by = { uid: S.user.uid, name: S.me.fullName };
         b.set(pref, { ...proof, kind: 'remittance', centerId, uploadedBy: S.user.uid, at: nowISO() });
         b.set(rref, {
-          centerId, period, amount, paymentDate, method: f.get('method'), reference: f.get('reference').trim(),
+          centerId, period, amount, staffPaying: count, perStaff, paymentDate, method: f.get('method'), reference: f.get('reference').trim(),
           notes: f.get('notes').trim(), lines, memberKeys: lines.map((l) => l.memberKey), proofId: pref.id,
           proofName: proof.name, recordedBy: by, createdAt: nowISO(),
           ...(isCommittee() ? { status: 'verified', reviewedBy: by, reviewedAt: nowISO(), reviewNote: 'Recorded by the welfare committee' } : { status: 'pending' }),
         });
         await b.commit();
-        await audit('remittance.create', `${centerId} ${period} welfare payment of ${amount} for ${lines.length} members recorded by ${S.me.fullName}`);
+        await audit('remittance.create', `${centerId} ${period} welfare payment of ${amount} (${count} × ${perStaff}) recorded by ${S.me.fullName}`);
         toast(isCommittee() ? 'Payment recorded and verified.' : 'Payment recorded. The welfare committee will check the proof of payment.');
         go(`payments/${rref.id}`);
       });
@@ -724,10 +749,10 @@ function paymentDetailPage({ id }) {
     title: 'Center payment',
     html: `<a href="#/payments" class="back">← All payments</a>
     <div class="grid-2">
-      <section class="card"><div class="card-head"><h2>${esc(r.centerId)} — ${esc(periodLabel(r.period))}</h2>${badge(r.status)}</div>
+      <section class="card"><div class="card-head"><h2>${esc(ctag(r.centerId))} — ${esc(periodLabel(r.period))}</h2>${badge(r.status)}</div>
         <dl class="kv">
           <dt>Center</dt><dd>${esc(centerName(r.centerId))}</dd>
-          <dt>Amount</dt><dd class="strong">${money(r.amount)}</dd>
+          <dt>Amount</dt><dd class="strong">${money(r.amount)}${r.staffPaying ? ` <span class="muted">(${r.staffPaying} staff × ${money(r.perStaff)})</span>` : ''}</dd>
           <dt>Date paid</dt><dd>${fmtDate(r.paymentDate)}</dd>
           <dt>Method</dt><dd>${esc(r.method)}</dd>
           <dt>Reference</dt><dd>${esc(r.reference || '—')}</dd>
@@ -744,7 +769,7 @@ function paymentDetailPage({ id }) {
         ${(isCommittee() || (isAccountant() && S.me.centerId === r.centerId)) && r.status !== 'verified' ? `<form id="delForm" data-confirm="Delete this payment record? You can then record it again." style="margin-top:1rem">
           <button class="btn btn-ghost btn-sm" type="submit">Delete and re-enter</button></form>` : ''}
       </section>
-      <section class="card"><h2>Staff covered (${lines.length})</h2>
+      <section class="card"><h2>Credited to (${lines.length}${r.staffPaying && r.staffPaying !== lines.length ? ` of ${r.staffPaying} staff paying` : ''})</h2>
         <table class="table compact"><tbody>${lines.map((l) => `<tr><td>${esc(l.name)}</td><td class="num">${money(l.amount)}</td></tr>`).join('')}</tbody></table>
       </section>
     </div>`,
@@ -785,7 +810,7 @@ function trackerPage({ q }) {
       <div class="legend"><span><i class="dot dot-verified"></i>Paid &amp; verified</span><span><i class="dot dot-pending"></i>Paid, awaiting check</span><span><i class="dot dot-rejected"></i>Proof rejected</span><span><i class="dot dot-missing"></i>Not paid</span></div>
       <div class="table-wrap"><table class="table matrix">
         <thead><tr><th>Center</th>${periods.map((p) => `<th>${periodLabel(p).slice(0, 3)}</th>`).join('')}<th>Score</th></tr></thead>
-        <tbody>${rows.map((r) => `<tr><td><b>${esc(r.center.id)}</b> <span class="muted small">${esc(r.center.name)}</span></td>
+        <tbody>${rows.map((r) => `<tr><td><b>${esc(clabel(r.center.id))}</b></td>
           ${r.cells.map((st, i) => `<td class="cell"><a href="#/payments?center=${esc(r.center.id)}&period=${periods[i]}"><i class="dot dot-${st}" title="${st}"></i></a></td>`).join('')}
           <td class="num"><b>${r.score}</b>/${r.dueMonths}</td></tr>`).join('')}</tbody>
       </table></div></div>`,
@@ -794,7 +819,7 @@ function trackerPage({ q }) {
 
 function ledgerPage() {
   const entries = [];
-  S.remittances.filter((r) => r.status === 'verified').forEach((r) => entries.push({ date: r.paymentDate, kind: 'in', label: `${r.centerId} – ${centerName(r.centerId)}`, detail: `Welfare dues for ${periodLabel(r.period)}`, amount: r.amount }));
+  S.remittances.filter((r) => r.status === 'verified').forEach((r) => entries.push({ date: r.paymentDate, kind: 'in', label: clabel(r.centerId), detail: `Welfare dues for ${periodLabel(r.period)}`, amount: r.amount }));
   S.claims.filter((c) => c.status === 'paid').forEach((c) => entries.push({ date: c.paidOn, kind: 'claim', label: `Claim ${c.ref}`, detail: c.claimType, amount: -c.amountPaid }));
   S.expenses.forEach((x) => entries.push({ date: x.spentOn, kind: 'expense', label: x.category, detail: x.description, amount: -x.amount }));
   entries.sort((a, b) => a.date.localeCompare(b.date) || (a.kind === 'in' ? -1 : 1));

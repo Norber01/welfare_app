@@ -13,7 +13,8 @@ It runs entirely on **Firebase's free plan** (Authentication, Firestore and Host
 | See own contributions, dashboard, tracker, cash book, reports, expenses, constitution | ✅ | ✅ | ✅ |
 | See claims (type and amount only, names hidden) | ✅ | ✅ | ✅ (with names) |
 | Add / remove members | | ✅ own center | ✅ any center |
-| Record a center's monthly payment with proof | | ✅ own center (checked by committee) | ✅ any center |
+| Record a center's monthly payment (number of staff × amount = total, with proof) | | ✅ own center (checked by committee) | ✅ any center |
+| Change a center's code (its login password) | | | ✅ |
 | Add accountants and committee members | | | ✅ |
 | Verify payments, record and pay claims, add expenses (with proof) | | | ✅ |
 | Centers, settings, constitution, notices, audit trail, backup | | | ✅ |

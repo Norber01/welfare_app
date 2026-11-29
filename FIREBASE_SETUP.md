@@ -70,6 +70,7 @@ Tip: if a Firebase page looks squashed, open the browser menu and tick **"Deskto
     - **Members & roles → Add person:** choose the center and the role:
       - one **Center Accountant** for each center. They log in with their surname and the **center code** as password, and should then set their own password (top-right menu, **Set my own password**).
       - other **Welfare Committee** members. Each gets a 6-digit code to log in with. Write it down; it is shown once.
+    - **Centers:** check each center's **code**. It is the password for that center's members and accountant. You can change it any time here; their logins are updated automatically.
     - **Each accountant** logs in and adds the members of their center (**My center's members → Add member**). Members log in with their surname and the **center code**, and can only view.
     - **Constitution → Edit:** replace the sample text with your real constitution.
     - **Settings → Download backup:** do this every month and keep the file safe.
@@ -82,7 +83,8 @@ Tip: on the phone, open the site and choose **"Add to Home screen"** so it works
 
 ## Later
 - **New versions:** whenever app changes are pushed to GitHub, the site updates by itself in a minute or two.
-- **Security rules** are published automatically with each update. If an update's GitHub run fails at "Publish database security rules", paste `firestore.rules` into Firestore → Rules → Publish (steps 11–14).
+- **Security rules:** when an update changes `firestore.rules`, paste the new file into Firestore → Rules → Publish (steps 11–14).
+  To have GitHub publish them for you instead: open **console.cloud.google.com/iam-admin/iam**, pick the project, tap ✏️ next to the account ending in `firebase-adminsdk…`, then **Add another role** → **Firebase Rules Admin**, and again → **Service Usage Consumer** → **Save**.
 - **Free limits:** about 50,000 page-data reads a day and 1 GB of storage. That is plenty for 14 centers. Photos of proofs are shrunk automatically to keep within the limits.
 - **Locked out:** a committee member (or the accountant, for members of their center) taps **Reset login**. Members and accountants go back to the center code; committee members get a new code.
 

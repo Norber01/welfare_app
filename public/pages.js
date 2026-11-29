@@ -6,7 +6,7 @@ import {
   S, ROLES, CLAIM_TYPES, EXPENSE_CATEGORIES, PAYMENT_METHODS, $, $$, esc, money, todayISO, currentPeriod, shiftPeriod,
   periodLabel, fmtDate, fmtDateTime, nl2br, nowISO, parseAmount, badge, stat, options, toast, onSubmit, audit, readProof,
   monthReport, yearTrend, complianceMatrix, trendChart, hbars, formatArticle, groupSum, sumBy, byId, balanceAt, cents,
-  isAdmin, isOfficer, isAccountant, isCommittee, roleOf, roleLabel, centerName, memberTotal, friendlyError, modal,
+  isAdmin, isOfficer, isAccountant, isCommittee, roleOf, roleLabel, codeOf, clabel, ctag, centerName, memberTotal, friendlyError, modal,
 } from './lib.js';
 import { db, go, render, createStaffAccount, resetStaffPassword, recountStaff } from './views.js';
 
@@ -62,7 +62,7 @@ export function newClaimPage() {
       <form class="form" id="claimForm">
         <label>Staff member
           <input id="memberSearch" placeholder="Type a name, staff ID or center…" autocomplete="off">
-          <select name="member" required size="6">${members.map((m) => `<option value="${esc(m.id)}">${esc(m.centerId)} · ${esc(m.fullName)}</option>`).join('')}</select>
+          <select name="member" required size="6">${members.map((m) => `<option value="${esc(m.id)}">${esc(ctag(m.centerId))} · ${esc(m.fullName)}</option>`).join('')}</select>
         </label>
         <label>Claim type <select name="type" required>${options(CLAIM_TYPES, '', 'Select…')}</select></label>
         <label>Beneficiary / relationship <small>(confidential, e.g. "late mother")</small><input name="note"></label>
@@ -117,7 +117,7 @@ export function claimDetailPage({ id }) {
       <section class="card"><div class="card-head"><h2>${esc(c.claimType)}</h2>${badge(c.status)}</div>
         <dl class="kv">
           <dt>Reference</dt><dd><code>${esc(c.ref)}</code></dd>
-          ${conf ? `<dt>Staff member 🔒</dt><dd>${esc(p.memberName)} · ${esc(p.centerId)} ${esc(centerName(p.centerId))}</dd>
+          ${conf ? `<dt>Staff member 🔒</dt><dd>${esc(p.memberName)} · ${esc(clabel(p.centerId))}</dd>
             <dt>Phone 🔒</dt><dd>${esc(p.phone || '—')}</dd>
             ${p.beneficiaryNote ? `<dt>Beneficiary 🔒</dt><dd>${esc(p.beneficiaryNote)}</dd>` : ''}
             ${p.eventDate ? `<dt>Event date</dt><dd>${fmtDate(p.eventDate)}</dd>` : ''}
@@ -302,10 +302,10 @@ export function monthlyReportPage({ q }) {
         totalling <b>${money(r.contributed)}</b> against an expected <b>${money(r.expected)}</b> (${r.rate.toFixed(1)}% collection rate).
         The fund received <b>${money(r.income)}</b> in verified payments, paid out <b>${claimsCount}</b> claim(s) worth <b>${money(r.claimsPaid)}</b>
         and spent <b>${money(r.expenses)}</b> on expenses. The fund closed the month at <b>${money(r.closing)}</b>.
-        ${missing.length ? `Centers yet to pay: ${missing.map((m) => esc(m.center.id)).join(', ')}.` : ''}</p></section>
+        ${missing.length ? `Centers yet to pay: ${missing.map((m) => esc(ctag(m.center.id))).join(', ')}.` : ''}</p></section>
       <section class="card"><h2>Contributions by center</h2><div class="table-wrap"><table class="table">
         <thead><tr><th>Center</th><th class="num">Active staff</th><th class="num">Expected</th><th class="num">Paid</th><th class="num">Variance</th><th>Status</th></tr></thead>
-        <tbody>${r.centers.map((x) => `<tr><td><b>${esc(x.center.id)}</b> ${esc(x.center.name)}</td><td class="num">${x.staff}</td><td class="num">${money(x.expected)}</td>
+        <tbody>${r.centers.map((x) => `<tr><td><b>${esc(clabel(x.center.id))}</b></td><td class="num">${x.staff}</td><td class="num">${money(x.expected)}</td>
           <td class="num">${money(x.paid)}</td><td class="num ${x.variance < 0 ? 'neg' : ''}">${money(x.variance)}</td><td>${badge(x.status)}</td></tr>`).join('')}</tbody>
         <tfoot><tr><th>Total</th><th class="num">${r.centers.reduce((a, x) => a + x.staff, 0)}</th><th class="num">${money(r.expected)}</th><th class="num">${money(r.contributed)}</th>
           <th class="num">${money(r.contributed - r.expected)}</th><th></th></tr></tfoot></table></div></section>
@@ -324,7 +324,7 @@ export function monthlyReportPage({ q }) {
           ['Opening balance', r.opening.toFixed(2)], ['Verified income', r.income.toFixed(2)], ['Claims paid', r.claimsPaid.toFixed(2)],
           ['Expenses', r.expenses.toFixed(2)], ['Closing balance', r.closing.toFixed(2)], [],
           ['Center code', 'Center', 'Active staff', 'Expected', 'Paid', 'Variance', 'Status'],
-          ...r.centers.map((x) => [x.center.id, x.center.name, x.staff, x.expected.toFixed(2), x.paid.toFixed(2), x.variance.toFixed(2), x.status]), [],
+          ...r.centers.map((x) => [ctag(x.center.id), x.center.name, x.staff, x.expected.toFixed(2), x.paid.toFixed(2), x.variance.toFixed(2), x.status]), [],
           ['Claims paid by type (beneficiaries confidential)', 'Count', 'Amount'], ...r.claimsByType.map(([k, v]) => [k, v.count, v.amount.toFixed(2)]), [],
           ['Expenses by category', 'Count', 'Amount'], ...r.expensesByCat.map(([k, v]) => [k, v.count, v.amount.toFixed(2)])];
         downloadCSV(`welfare-report-${period}.csv`, rows);
@@ -355,7 +355,7 @@ export function annualReportPage({ q }) {
         <tbody>${trend.map((t) => { const net = (cents(t.income) - cents(t.claims) - cents(t.expenses)) / 100; return `<tr><td>${esc(periodLabel(t.period))}</td><td class="num">${money(t.income)}</td>
           <td class="num">${money(t.claims)}</td><td class="num">${money(t.expenses)}</td><td class="num ${net < 0 ? 'neg' : ''}">${money(net)}</td></tr>`; }).join('')}</tbody></table></div></section>
       <section class="card"><h2>Center payment ranking</h2><p class="muted small">Number of months with a verified payment.</p>
-        ${hbars(ranking.map((r) => [`<b>${esc(r.center.id)}</b> ${esc(r.center.name)}`, r.dueMonths ? (r.score / r.dueMonths) * 100 : 0, null, `${r.score}/${r.dueMonths}`]), undefined, (k) => k)}</section>
+        ${hbars(ranking.map((r) => [`<b>${esc(clabel(r.center.id))}</b>`, r.dueMonths ? (r.score / r.dueMonths) * 100 : 0, null, `${r.score}/${r.dueMonths}`]), undefined, (k) => k)}</section>
     </div>`,
   };
 }
@@ -467,7 +467,7 @@ export async function auditPage() {
     title: 'Audit trail',
     html: `<p class="muted">A permanent record of who did what in the system (latest 300 entries). Entries cannot be edited or deleted.</p>
     <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Details</th></tr></thead>
-      <tbody>${logs.map((l) => `<tr><td class="nowrap">${fmtDateTime(l.at)}</td><td>${esc(l.name)} <span class="muted small">${esc(l.centerId)}</span></td><td><code>${esc(l.action)}</code></td><td>${esc(l.summary)}</td></tr>`).join('')
+      <tbody>${logs.map((l) => `<tr><td class="nowrap">${fmtDateTime(l.at)}</td><td>${esc(l.name)} <span class="muted small">${esc(ctag(l.centerId))}</span></td><td><code>${esc(l.action)}</code></td><td>${esc(l.summary)}</td></tr>`).join('')
         || '<tr><td colspan="4" class="muted">Nothing yet.</td></tr>'}</tbody></table></div></div>`,
   };
 }
@@ -479,10 +479,10 @@ function showLoginDetails(member, result, isNew = true) {
   const center = member.centerId;
   modal(`<h2>${isNew ? 'Added' : 'Login reset for'} ${esc(member.fullName)}</h2>
     <p>Give ${esc(member.fullName)} these login details:</p>
-    <dl class="kv"><dt>Center</dt><dd><b>${esc(center)}</b> — ${esc(centerName(center))}</dd>
+    <dl class="kv"><dt>Center</dt><dd><b>${esc(centerName(center))}</b></dd>
     <dt>Surname</dt><dd><b>${esc(result.loginName)}</b></dd>
     <dt>Password</dt><dd class="temp-pass">${result.method === 'center'
-      ? `the center code <code>${esc(center)}</code>`
+      ? `the center code <code>${esc(codeOf(center))}</code>`
       : `<code>${esc(result.code)}</code>`}</dd></dl>
     ${result.method === 'center'
       ? `<p class="small muted">${roleOf(member.role) === 'accountant' ? 'Ask the accountant to choose a private password under “Set my own password” after logging in, so nobody else can act in their name.' : 'Members can only view records; they cannot change anything.'}</p>`
@@ -519,7 +519,7 @@ export function staffPage({ q }) {
   const current = users.filter((m) => m.active !== false);
   const removed = users.filter((m) => m.active === false);
   const row = (m) => `<tr class="${m.active === false ? 'inactive' : ''}">
-    <td><b>${esc(m.fullName)}</b><div class="muted small">${isCommittee() ? `${esc(m.centerId)} · ` : ''}${esc(roleLabel(m.role))} · logs in as <code>${esc(m.loginName)}</code>${m.phone ? ` · ${esc(m.phone)}` : ''}</div></td>
+    <td><b>${esc(m.fullName)}</b><div class="muted small">${isCommittee() ? `${esc(ctag(m.centerId))} · ` : ''}${esc(roleLabel(m.role))} · logs in as <code>${esc(m.loginName)}</code>${m.phone ? ` · ${esc(m.phone)}` : ''}</div></td>
     <td class="num">${money(memberTotal(m.id))}</td>
     <td class="staff-actions">${canManage(m) && m.uid !== S.user.uid ? (m.active === false
       ? `<button class="btn btn-ghost btn-sm" data-restore="${esc(m.id)}">Restore</button>`
@@ -528,7 +528,7 @@ export function staffPage({ q }) {
   return {
     title: isAccountant() ? 'My center\'s members' : 'Members & roles',
     html: `<form class="toolbar filters" data-filter="staff">
-      ${isAccountant() ? `<b>${esc(S.me.centerId)} — ${esc(centerName(S.me.centerId))}</b>` : `<select name="center">${options(S.centers.map((c) => [c.id, `${c.id} — ${c.name}`]), center, 'All centers')}</select>`}
+      ${isAccountant() ? `<b>${esc(clabel(S.me.centerId))}</b>` : `<select name="center">${options(S.centers.map((c) => [c.id, clabel(c.id)]), center, 'All centers')}</select>`}
       <input type="search" name="q" value="${esc(q.get('q') || '')}" placeholder="Search by name"><button class="btn btn-ghost" type="submit">Search</button><span class="spacer"></span>
       <a class="btn" href="#/staff/new${center && isCommittee() ? `?center=${esc(center)}` : ''}">➕ Add ${isAccountant() ? 'member' : 'person'}</a>
       ${isCommittee() ? '<a class="btn btn-ghost" href="#/staff/import">⬆ Import CSV</a>' : ''}
@@ -545,7 +545,7 @@ export function staffPage({ q }) {
       $$('[data-reset]', root).forEach((b) => b.addEventListener('click', async () => {
         const m = byId(S.members, b.dataset.reset);
         const msg = roleOf(m.role) === 'committee' ? `Give ${m.fullName} a new login code? Their old password will stop working.`
-          : `Reset ${m.fullName}'s login? They will log in with the center code ${m.centerId} again (any private password they set stops working).`;
+          : `Reset ${m.fullName}'s login? They will log in with the center code ${codeOf(m.centerId)} again (any private password they set stops working).`;
         if (!confirm(msg)) return;
         b.disabled = true;
         try { showLoginDetails(m, await resetStaffPassword(m), false); } catch (e) { toast(friendlyError(e), 'danger'); } finally { b.disabled = false; }
@@ -578,8 +578,8 @@ export function editStaffPage({ id, q }) {
   return {
     title: m ? 'Edit person' : (isAccountant() ? 'Add member' : 'Add person'),
     html: `<div class="card narrow"><form class="form" id="staffForm">
-      ${isCommittee() && !m ? `<label>Center <select name="center" required>${options(S.centers.filter((c) => c.active !== false).map((c) => [c.id, `${c.id} — ${c.name}`]), centerId)}</select></label>`
-        : `<p class="muted">Center: <b>${esc(centerId)} — ${esc(centerName(centerId))}</b></p>`}
+      ${isCommittee() && !m ? `<label>Center <select name="center" required>${options(S.centers.filter((c) => c.active !== false).map((c) => [c.id, clabel(c.id)]), centerId)}</select></label>`
+        : `<p class="muted">Center: <b>${esc(clabel(centerId))}</b></p>`}
       ${isCommittee() && !self ? `<label>Role <select name="role">${options(Object.entries(ROLES), roleOf(m?.role || 'member'))}</select></label>${ROLE_HELP}` : ''}
       <div class="row"><label class="grow">Surname <input name="surname" value="${esc(nm.surname)}" required autocapitalize="words"></label>
       <label class="grow">Other names <input name="otherNames" value="${esc(nm.otherNames)}" autocapitalize="words"></label></div>
@@ -669,12 +669,13 @@ GH0101,Mensah,Kwame,,,Mensah Kwame</pre>
         const created = [], skipped = [];
         const touched = new Set();
         for (const [i, r] of rows.entries()) {
-          const data = { centerId: col(r, 'center_code').toUpperCase(), surname: col(r, 'surname'), otherNames: col(r, 'other_names'), loginName: col(r, 'login_name'), phone: col(r, 'phone'), role: (col(r, 'role') || 'member').toLowerCase() };
+          const typedCode = col(r, 'center_code').toUpperCase();
+          const data = { centerId: (S.centers.find((c) => codeOf(c.id).toUpperCase() === typedCode) || byId(S.centers, typedCode) || { id: typedCode }).id, surname: col(r, 'surname'), otherNames: col(r, 'other_names'), loginName: col(r, 'login_name'), phone: col(r, 'phone'), role: (col(r, 'role') || 'member').toLowerCase() };
           out.innerHTML = `<div class="alert alert-info">Creating accounts… ${i + 1} of ${rows.length}</div>`;
           try {
             if (!byId(S.centers, data.centerId)) throw new Error(`unknown center ${data.centerId}`);
             const res = await createStaffAccount(data, { recount: false });
-            created.push({ ...data, loginName: res.loginName, fullName: `${data.otherNames} ${data.surname}`.trim(), password: res.code || `center code ${data.centerId}` });
+            created.push({ ...data, loginName: res.loginName, fullName: `${data.otherNames} ${data.surname}`.trim(), password: res.code || `center code ${codeOf(data.centerId)}` });
             touched.add(data.centerId);
           } catch (e) { skipped.push(`Row ${i + 2}: ${friendlyError(e)}`); }
         }
@@ -683,7 +684,7 @@ GH0101,Mensah,Kwame,,,Mensah Kwame</pre>
           ${skipped.length ? `<div class="alert alert-warning">${skipped.map(esc).join('<br>')}</div>` : ''}
           ${created.length ? `<p><button class="btn btn-ghost btn-sm" id="dlPw">⬇ Download login list</button></p>
           <table class="table compact"><thead><tr><th>Center</th><th>Name</th><th>Surname to type</th><th>Password</th></tr></thead>
-          <tbody>${created.map((c) => `<tr><td>${esc(c.centerId)}</td><td>${esc(c.fullName)}</td><td>${esc(c.loginName)}</td><td>${esc(c.password)}</td></tr>`).join('')}</tbody></table>` : ''}</div>`;
+          <tbody>${created.map((c) => `<tr><td>${esc(ctag(c.centerId))}</td><td>${esc(c.fullName)}</td><td>${esc(c.loginName)}</td><td>${esc(c.password)}</td></tr>`).join('')}</tbody></table>` : ''}</div>`;
         const dl = $('#dlPw', out);
         if (dl) dl.onclick = () => downloadCSV('login-list.csv', [['center_code', 'name', 'surname_to_type', 'password'], ...created.map((c) => [c.centerId, c.fullName, c.loginName, c.password])]);
       });
@@ -696,46 +697,105 @@ GH0101,Mensah,Kwame,,,Mensah Kwame</pre>
 // ============================================================================
 const centerIsEmpty = (id) => !S.members.some((m) => m.centerId === id) && !S.remittances.some((r) => r.centerId === id);
 
+// After a center's code changes, everyone at that center who logs in with the code needs their
+// login re-issued with the new code. People who set their own password are left alone.
+async function centerLoginsToUpdate(centerId) {
+  const code = codeOf(centerId);
+  const people = S.members.filter((m) => m.centerId === centerId && m.uid);
+  const out = [];
+  for (const m of people) {
+    const l = await getDoc(doc(db(), 'logins', m.id));
+    if (!l.exists()) continue;
+    const login = l.data();
+    if (login.method === 'center' && (login.pwCode || centerId) !== code) out.push(m);
+  }
+  return out;
+}
+async function updateCenterLogins(centerId, progress) {
+  const todo = await centerLoginsToUpdate(centerId);
+  for (const [i, m] of todo.entries()) {
+    progress?.(i + 1, todo.length);
+    await resetStaffPassword(m);
+  }
+  return todo.length;
+}
+
 export function centersPage() {
-  const row = (c) => `<tr data-id="${esc(c?.id || '')}">
-    <td>${c ? `<b>${esc(c.id)}</b>` : '<input name="code" placeholder="e.g. GH0115" class="w-sm">'}</td>
-    <td><input name="name" value="${esc(c?.name || '')}" placeholder="Center name"></td><td><input name="location" value="${esc(c?.location || '')}"></td>
-    <td><input type="checkbox" name="active" ${!c || c.active !== false ? 'checked' : ''}></td><td class="num">${c ? (c.staffCount || 0) : ''}</td>
-    <td class="nowrap"><button class="btn btn-sm" data-save>${c ? 'Save' : 'Add'}</button>
-      ${c && centerIsEmpty(c.id) ? `<button class="btn btn-ghost btn-sm" data-remove="${esc(c.id)}" title="Only centers with no staff or payments can be removed">Remove</button>` : ''}</td></tr>`;
+  const card = (c) => `<div class="card center-edit" data-id="${esc(c?.id || '')}">
+    ${c ? '' : '<h2>➕ Add a center</h2>'}
+    <div class="row wrap">
+      <label class="w-code">Center code <input name="code" value="${esc(c ? codeOf(c.id) : '')}" placeholder="e.g. GH0115" autocapitalize="characters"></label>
+      <label class="grow">Name <input name="name" value="${esc(c?.name || '')}" placeholder="Center name"></label>
+    </div>
+    <div class="row wrap">
+      <label class="grow">Location <small>(optional)</small><input name="location" value="${esc(c?.location || '')}"></label>
+      <label class="check"><input type="checkbox" name="active" ${!c || c.active !== false ? 'checked' : ''}> Active</label>
+    </div>
+    <div class="row-between">${c ? `<span class="muted small">${c.staffCount || 0} active member(s)</span>` : '<span></span>'}
+      <div class="btn-row">${c && centerIsEmpty(c.id) ? `<button class="btn btn-ghost btn-sm" data-remove="${esc(c.id)}">Remove</button>` : ''}
+      <button class="btn btn-sm" data-save>${c ? 'Save' : 'Add center'}</button></div></div>
+  </div>`;
   return {
     title: 'Centers',
-    html: `<p class="muted">Staff log in by choosing their center. You can rename centers at any time. A center's code cannot be changed, but a center with no staff or payments yet can be removed and added again with the right code.</p>
-    <div class="card"><div class="table-wrap"><table class="table"><thead><tr><th>Center code</th><th>Name</th><th>Location</th><th>Active</th><th class="num">Staff</th><th></th></tr></thead>
-      <tbody>${S.centers.map(row).join('')}${row(null)}</tbody></table></div></div>`,
-    bind(root) {
+    html: `<p class="muted">The <b>center code</b> is the password members and the accountant of that center use to log in, so keep it within the center — it is not shown on the login page or to members.
+      You can change a code at any time: their logins are updated automatically (people who set their own password keep it).</p>
+    <div id="loginFix"></div>
+    <div class="center-cards">${S.centers.map(card).join('')}${card(null)}</div>`,
+    async bind(root) {
       $$('[data-save]', root).forEach((btn) => btn.addEventListener('click', async () => {
-        const tr = btn.closest('tr');
+        const tr = btn.closest('[data-id]');
         const get = (n) => $(`[name=${n}]`, tr);
         btn.disabled = true;
         try {
-          const id = tr.dataset.id || get('code').value.trim().toUpperCase();
-          if (!/^[A-Z0-9-]+$/.test(id)) throw new Error('Center code can only contain letters, numbers and dashes.');
+          const code = get('code').value.trim().toUpperCase().replace(/\s+/g, '');
+          if (!/^[A-Z0-9-]+$/.test(code)) throw new Error('Center code can only contain letters, numbers and dashes.');
           const name = get('name').value.trim();
           if (!name) throw new Error('Center name is required.');
-          if (!tr.dataset.id && byId(S.centers, id)) throw new Error('That Center code is already used.');
-          const data = { name, location: get('location').value.trim(), active: get('active').checked };
-          if (tr.dataset.id) await updateDoc(doc(db(), 'centers', id), data);
-          else await setDoc(doc(db(), 'centers', id), { ...data, staffCount: 0 });
-          await audit('center.save', `Center ${id} – ${name} saved`);
-          toast('Center saved.');
+          const clash = S.centers.find((c) => c.id !== tr.dataset.id && (codeOf(c.id) === code || c.id === code));
+          if (clash) throw new Error(`Code ${code} is already used by ${clash.name}.`);
+          const data = { code, name, location: get('location').value.trim(), active: get('active').checked };
+          if (!tr.dataset.id) {
+            await setDoc(doc(db(), 'centers', code), { ...data, staffCount: 0 });
+            await audit('center.add', `Center ${code} – ${name} added`);
+            toast('Center added.');
+            render();
+            return;
+          }
+          const id = tr.dataset.id;
+          const oldCode = codeOf(id);
+          if (code !== oldCode && !confirm(`Change ${name}'s code from ${oldCode} to ${code}?\n\nMembers and the accountant of this center will log in with ${code} from now on. Tell them the new code.`)) return;
+          await updateDoc(doc(db(), 'centers', id), data);
+          await audit('center.save', code !== oldCode ? `Center ${name}: code changed from ${oldCode} to ${code}` : `Center ${code} – ${name} saved`);
+          if (code !== oldCode) {
+            const S_ = S.centers.find((c) => c.id === id); if (S_) S_.code = code; // use the new code straight away
+            btn.textContent = 'Updating logins…';
+            const n = await updateCenterLogins(id, (i, t) => { btn.textContent = `Updating logins ${i}/${t}…`; });
+            toast(`Code changed. ${n} login(s) now use ${code}.`);
+          } else toast('Center saved.');
           render();
         } catch (e) { toast(friendlyError(e), 'danger'); } finally { btn.disabled = false; }
       }));
       $$('[data-remove]', root).forEach((btn) => btn.addEventListener('click', async () => {
         const id = btn.dataset.remove;
-        if (!centerIsEmpty(id) || !confirm(`Remove center ${id} – ${centerName(id)}?`)) return;
+        if (!centerIsEmpty(id) || !confirm(`Remove center ${codeOf(id)} – ${centerName(id)}?`)) return;
         try {
           await deleteDoc(doc(db(), 'centers', id));
-          await audit('center.delete', `Center ${id} removed`);
+          await audit('center.delete', `Center ${codeOf(id)} removed`);
           toast('Center removed.', 'info');
           render();
         } catch (e) { toast(friendlyError(e), 'danger'); }
+      }));
+      // If an earlier code change was interrupted, offer to finish it.
+      for (const c of S.centers) {
+        const todo = await centerLoginsToUpdate(c.id);
+        if (!todo.length || !$('#loginFix', root)) continue;
+        $('#loginFix', root).insertAdjacentHTML('beforeend', `<div class="alert alert-warning">${todo.length} login(s) at ${esc(c.name)} still use the old code.
+          <button class="btn btn-sm" data-fix="${esc(c.id)}">Update them now</button></div>`);
+      }
+      $$('[data-fix]', root).forEach((b) => b.addEventListener('click', async () => {
+        b.disabled = true;
+        try { const n = await updateCenterLogins(b.dataset.fix, (i, t) => { b.textContent = `Updating ${i}/${t}…`; }); toast(`${n} login(s) updated.`); render(); }
+        catch (e) { toast(friendlyError(e), 'danger'); b.disabled = false; }
       }));
     },
   };
