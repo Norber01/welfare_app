@@ -63,27 +63,28 @@ Tip: if a Firebase page looks squashed, open the browser menu and tick **"Deskto
     - the name (already filled in as **Afadzato Guan Welfare**), currency, monthly fee and money already in the fund
     - the **centers in the cluster**: one per line as `center code, center name`, for example
       `GH0101, Name of the center`. Replace the 14 sample lines with your real codes and names.
-    - **your** center, your surname and other names, and a password. You become the administrator and log in with your center, surname and that password.
+    - **your** center, your surname and other names, and a password. You become the first welfare committee member and log in with your center, surname and that password.
     The setup page appears only once. After that it is locked.
 21. Then in the app:
     - **Centers:** check the codes and names. You can rename centers later. A center entered with the wrong code can be removed (while it has no staff yet) and added again.
-    - **Staff:** add **one accountant for each center** and the welfare officials (choose their role). Each person you add gets a **6-digit code**. Write it down and give it to them privately.
-    - **Each center's accountant** then logs in and adds all the staff of their center under **Staff → Add staff** (surname and other names). The **Save & add another** button makes this quick. Each staff member gets their own 6-digit code.
+    - **Members & roles → Add person:** choose the center and the role:
+      - one **Center Accountant** for each center. They log in with their surname and the **center code** as password, and should then set their own password (top-right menu, **Set my own password**).
+      - other **Welfare Committee** members. Each gets a 6-digit code to log in with. Write it down; it is shown once.
+    - **Each accountant** logs in and adds the members of their center (**My center's members → Add member**). Members log in with their surname and the **center code**, and can only view.
     - **Constitution → Edit:** replace the sample text with your real constitution.
     - **Settings → Download backup:** do this every month and keep the file safe.
 
-**How staff log in:** choose their center, type their **surname**, and enter their **code**.
-If two people at the same center share a surname, the accountant gives the second person a login name such as "Mensah Kwame", and the app suggests one.
-Staff can change their code under **Change my code** in the top-right menu.
+**How people log in:** choose the center and type their **surname**. The password is the **center code** (e.g. GH0101) for members and accountants, or their own password if they set one. Committee members use their own code or password.
+If two people at the same center share a surname, the second one gets a login name such as "Mensah Kwame", and the app suggests one.
 Tip: on the phone, open the site and choose **"Add to Home screen"** so it works like an app.
 
 ---
 
 ## Later
 - **New versions:** whenever app changes are pushed to GitHub, the site updates by itself in a minute or two.
-- **If a change mentions the rules:** repeat steps 8–10 with the new `firestore.rules`.
+- **Security rules** are published automatically with each update. If an update's GitHub run fails at "Publish database security rules", paste `firestore.rules` into Firestore → Rules → Publish (steps 11–14).
 - **Free limits:** about 50,000 page-data reads a day and 1 GB of storage. That is plenty for 14 centers. Photos of proofs are shrunk automatically to keep within the limits.
-- **Forgotten code:** the center accountant (for their staff) or the administrator taps **Staff → New code**.
+- **Locked out:** a committee member (or the accountant, for members of their center) taps **Reset login**. Members and accountants go back to the center code; committee members get a new code.
 
 ## If something goes wrong
 - **The GitHub run shows a red ✗ "permission" error:** go to **console.cloud.google.com/iam-admin/iam**, choose your project, and find the account ending in `firebase-adminsdk-…`. Tap ✏️ Edit, then **Add another role**: add **Firebase Hosting Admin** and **API Keys Viewer**, then Save. Then re-run the job.

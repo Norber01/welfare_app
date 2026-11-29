@@ -7,12 +7,15 @@ export const ctx = { auth: null, db: null, secondaryAuth: null };
 // ============================================================================
 // Constants
 // ============================================================================
+// The three roles. ('admin' and 'welfare_officer' are older names for the committee.)
 const ROLES = {
-  member: 'Staff Member',
+  member: 'Member (view only)',
   accountant: 'Center Accountant',
-  welfare_officer: 'Welfare Official',
-  admin: 'System Administrator',
+  committee: 'Welfare Committee',
 };
+const COMMITTEE_ROLES = ['committee', 'admin', 'welfare_officer'];
+const roleOf = (r) => (COMMITTEE_ROLES.includes(r) ? 'committee' : r);
+const roleLabel = (r) => ROLES[roleOf(r)] || r;
 const CLAIM_TYPES = [
   'Bereavement (spouse / child)', 'Bereavement (parent)', 'Bereavement (member)', 'Wedding', 'Childbirth',
   'Hospitalisation / illness', 'Retirement / exit benefit', 'Disaster / emergency', 'Other',
@@ -35,8 +38,9 @@ const S = {
   centers: [], remittances: [], claims: [], claimsPriv: {}, expenses: [], notices: [], constitution: [],
   members: [], myMember: null, unsubs: [], busySetup: false,
 };
-const isAdmin = () => S.me?.role === 'admin';
-const isOfficer = () => ['welfare_officer', 'admin'].includes(S.me?.role);
+const isCommittee = () => COMMITTEE_ROLES.includes(S.me?.role);
+const isAdmin = isCommittee;   // the committee runs everything
+const isOfficer = isCommittee;
 const isAccountant = () => S.me?.role === 'accountant';
 
 // ============================================================================
@@ -71,6 +75,9 @@ const loginKey = (name) => String(name || '').toUpperCase().replace(/[^A-Z0-9]/g
 const memberKey = (center, name) => `${String(center).toUpperCase()}_${loginKey(name)}`;
 const makeEmail = (key) => `${key.toLowerCase().replace(/[^a-z0-9_]/g, '')}-${Math.random().toString(36).slice(2, 8)}@${EMAIL_DOMAIN}`;
 // 6-digit login code given to staff by the accountant.
+// Accountants and members log in with their center code. Firebase needs a longer secret,
+// so the code is turned into one the same way every time (any capitals/spaces accepted).
+const centerPassword = (code) => `agw-center-${String(code).toUpperCase().replace(/\s+/g, '')}`;
 const newCode = () => String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
 const parseAmount = (v, label = 'Amount', allowZero = false) => {
   const n = Math.round(Number(String(v).replace(/,/g, '')) * 100) / 100;
@@ -309,7 +316,7 @@ function formatArticle(text) {
 }
 
 export {
-  S, MONTHS, ROLES, CLAIM_TYPES, EXPENSE_CATEGORIES, PAYMENT_METHODS, EMAIL_DOMAIN,
+  S, MONTHS, ROLES, COMMITTEE_ROLES, roleOf, roleLabel, centerPassword, isCommittee, CLAIM_TYPES, EXPENSE_CATEGORIES, PAYMENT_METHODS, EMAIL_DOMAIN,
   $, $$, esc, money, cents, sumBy, todayISO, currentPeriod, shiftPeriod, periodLabel, periodsOfYear, fmtDate, fmtDateTime, nl2br,
   nowISO, firstName, memberKey, loginKey, newCode, makeEmail, parseAmount, centerName, byId, badge, stat, options, toast,
   friendlyError, onSubmit, modal, audit, readProof, fundSummary, centerPeriodStatus, complianceMatrix, monthReport,

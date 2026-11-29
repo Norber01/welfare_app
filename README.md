@@ -5,23 +5,21 @@ It runs entirely on **Firebase's free plan** (Authentication, Firestore and Host
 
 **👉 To put it online, follow [FIREBASE_SETUP.md](FIREBASE_SETUP.md). It can all be done from a phone.**
 
-## Who can do what
+## Three roles
 
-| | Staff member | Center accountant | Welfare official | Admin |
-|---|:-:|:-:|:-:|:-:|
-| Log in with **center + surname + 6-digit code**, see and print own contributions | ✅ | ✅ | ✅ | ✅ |
-| Dashboard, payment tracker, cash book, reports, expenses, constitution, notices | ✅ | ✅ | ✅ | ✅ |
-| Record the center's monthly payment with **proof of payment** | | ✅ own center | | |
-| Verify or reject a center payment after checking the proof | | | ✅ | ✅ |
-| Record claims and **see who the beneficiaries are** | | | ✅ | ✅ |
-| See claims (type, amount and date only, names hidden) | ✅ | ✅ | ✅ | ✅ |
-| Record payment of an approved claim, with proof | | ✅ | | |
-| Add expenses (e.g. TnT at weddings and funerals) | | | ✅ | ✅ |
-| Post notices, view the audit trail | | | ✅ | ✅ |
-| Add staff and issue login codes | | ✅ own center | | ✅ |
-| Centers, settings, CSV import, edit constitution, backup | | | | ✅ |
+| | Member | Center Accountant | Welfare Committee |
+|---|:-:|:-:|:-:|
+| Log in with | surname + **center code** | surname + **center code** (or own password) | surname + own password |
+| See own contributions, dashboard, tracker, cash book, reports, expenses, constitution | ✅ | ✅ | ✅ |
+| See claims (type and amount only, names hidden) | ✅ | ✅ | ✅ (with names) |
+| Add / remove members | | ✅ own center | ✅ any center |
+| Record a center's monthly payment with proof | | ✅ own center (checked by committee) | ✅ any center |
+| Add accountants and committee members | | | ✅ |
+| Verify payments, record and pay claims, add expenses (with proof) | | | ✅ |
+| Centers, settings, constitution, notices, audit trail, backup | | | ✅ |
 
-These permissions are enforced by the Firestore security rules (`firestore.rules`), not just hidden in the app. Claimant names are stored in a separate collection that only welfare officials can read.
+These permissions are enforced by the Firestore security rules (`firestore.rules`), which the GitHub deploy publishes automatically.
+Claimant names live in a separate collection that only the committee can read.
 
 ## Features
 - **Dashboard**: fund balance, personal totals, money in/out chart, this month's status for all 14 centers, notices.

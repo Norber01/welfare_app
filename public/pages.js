@@ -6,7 +6,7 @@ import {
   S, ROLES, CLAIM_TYPES, EXPENSE_CATEGORIES, PAYMENT_METHODS, $, $$, esc, money, todayISO, currentPeriod, shiftPeriod,
   periodLabel, fmtDate, fmtDateTime, nl2br, nowISO, parseAmount, badge, stat, options, toast, onSubmit, audit, readProof,
   monthReport, yearTrend, complianceMatrix, trendChart, hbars, formatArticle, groupSum, sumBy, byId, balanceAt, cents,
-  isAdmin, isOfficer, isAccountant, centerName, memberTotal, friendlyError, modal,
+  isAdmin, isOfficer, isAccountant, isCommittee, roleOf, roleLabel, centerName, memberTotal, friendlyError, modal,
 } from './lib.js';
 import { db, go, render, createStaffAccount, resetStaffPassword, recountStaff } from './views.js';
 
@@ -26,7 +26,7 @@ export function claimsPage({ q }) {
   return {
     title: 'Claims',
     html: `
-    ${confidential ? '<div class="alert alert-warning">🔒 You are viewing confidential beneficiary details as a welfare official. Other staff only see claim types and amounts.</div>'
+    ${confidential ? '<div class="alert alert-warning">🔒 You are viewing confidential beneficiary details as a welfare committee member. Everyone else only sees claim types and amounts.</div>'
       : '<div class="alert alert-info">🔒 To protect members\' privacy, beneficiaries are not shown. You can see every claim type and amount paid out.</div>'}
     <div class="stats">
       ${stat('Total paid out', money(sumBy(paid, (c) => c.amountPaid)), `${paid.length} claim(s)`, 'tone-primary')}
@@ -47,7 +47,7 @@ export function claimsPage({ q }) {
         return `<tr><td><code>${esc(c.ref)}</code></td><td>${esc(c.claimType)}</td>
         ${confidential ? `<td>${esc(p?.memberName || '—')} <span class="muted small">${esc(p?.centerId || '')}</span>${p?.beneficiaryNote ? `<div class="muted small">${esc(p.beneficiaryNote)}</div>` : ''}</td>` : ''}
         <td>${fmtDate(c.createdAt)}</td><td class="num">${money(c.status === 'paid' ? c.amountPaid : c.amountApproved)}</td><td>${badge(c.status)}</td>
-        <td>${isAccountant() && c.status === 'awaiting_payment' ? `<a class="btn btn-sm" href="#/claims/${c.id}">Record payment</a>` : `<a href="#/claims/${c.id}">View</a>`}</td></tr>`;
+        <td>${isCommittee() && c.status === 'awaiting_payment' ? `<a class="btn btn-sm" href="#/claims/${c.id}">Record payment</a>` : `<a href="#/claims/${c.id}">View</a>`}</td></tr>`;
       }).join('') || `<tr><td colspan="7" class="muted">No claims found.</td></tr>`}</tbody>
     </table></div></div>`,
   };
@@ -58,7 +58,7 @@ export function newClaimPage() {
   return {
     title: 'Record a new claim',
     html: `<div class="card narrow">
-      <p class="muted">Only welfare officials can record claims. The staff member's identity stays confidential; other staff will only see the type and amount.</p>
+      <p class="muted">Only the welfare committee can record claims. The member's identity stays confidential; everyone else only sees the type and amount.</p>
       <form class="form" id="claimForm">
         <label>Staff member
           <input id="memberSearch" placeholder="Type a name, staff ID or center…" autocomplete="off">
@@ -109,7 +109,7 @@ export function claimDetailPage({ id }) {
   if (!c) return { title: 'Claim', html: '<div class="card empty"><p>Claim not found.</p><a href="#/claims">← All claims</a></div>' };
   const conf = isOfficer();
   const p = S.claimsPriv[id] || {};
-  const seePayment = conf || isAccountant();
+  const seePayment = conf;
   return {
     title: `Claim ${c.ref}`,
     html: `<a href="#/claims" class="back">← All claims</a>
@@ -131,8 +131,8 @@ export function claimDetailPage({ id }) {
         </dl>
         ${conf && c.status === 'awaiting_payment' ? '<form id="cancelForm" data-confirm="Cancel this claim?" style="margin-top:1rem"><button class="btn btn-ghost btn-sm" type="submit">Cancel claim</button></form>' : ''}
       </section>
-      ${isAccountant() && c.status === 'awaiting_payment' ? `<section class="card"><h2>Record payment</h2>
-        <p class="muted small">The welfare office will give you the payee details for ${esc(c.ref)}. Record the payment here with proof.</p>
+      ${isCommittee() && c.status === 'awaiting_payment' ? `<section class="card"><h2>Record payment</h2>
+        <p class="muted small">When the money for ${esc(c.ref)} has been paid out, record it here with proof of the transaction.</p>
         <form class="form" id="payForm">
           <label>Amount paid <input type="number" step="0.01" min="0.01" name="amount" value="${c.amountApproved}" required></label>
           <label>Date paid <input type="date" name="paidOn" value="${todayISO()}" max="${todayISO()}" required></label>
@@ -185,7 +185,7 @@ export function expensesPage({ q }) {
   const byCat = groupSum(items, (x) => x.category, (x) => x.amount);
   return {
     title: 'Expenses',
-    html: `<p class="muted">Money the welfare officials spend from the fund — e.g. TnT presented at weddings and funerals, transport and bank charges. Every expense is visible to all members.</p>
+    html: `<p class="muted">Money the welfare committee spends from the fund — e.g. TnT presented at weddings and funerals, transport and bank charges. Every expense is visible to all members.</p>
     <form class="toolbar filters" data-filter="expenses">
       <select name="year">${options(years, year, 'All years')}</select>
       <select name="category">${options(EXPENSE_CATEGORIES, category, 'All categories')}</select>
@@ -475,18 +475,39 @@ export async function auditPage() {
 // ============================================================================
 // Staff
 // ============================================================================
-function showLoginCode(member, code, isNew = true) {
-  modal(`<h2>${isNew ? 'Added' : 'New code for'} ${esc(member.fullName)}</h2>
-    <p>Give these login details to ${esc(member.fullName)} privately. <b>Write the code down now</b> — for privacy it is not shown again. (If it is lost, tap <i>New code</i> on the Staff page.)</p>
-    <dl class="kv"><dt>Center</dt><dd><b>${esc(member.centerId)}</b> — ${esc(centerName(member.centerId))}</dd>
-    <dt>Surname / login name</dt><dd><b>${esc(member.loginName)}</b></dd>
-    <dt>Code</dt><dd class="temp-pass"><code>${esc(code)}</code></dd></dl>`);
+function showLoginDetails(member, result, isNew = true) {
+  const center = member.centerId;
+  modal(`<h2>${isNew ? 'Added' : 'Login reset for'} ${esc(member.fullName)}</h2>
+    <p>Give ${esc(member.fullName)} these login details:</p>
+    <dl class="kv"><dt>Center</dt><dd><b>${esc(center)}</b> — ${esc(centerName(center))}</dd>
+    <dt>Surname</dt><dd><b>${esc(result.loginName)}</b></dd>
+    <dt>Password</dt><dd class="temp-pass">${result.method === 'center'
+      ? `the center code <code>${esc(center)}</code>`
+      : `<code>${esc(result.code)}</code>`}</dd></dl>
+    ${result.method === 'center'
+      ? `<p class="small muted">${roleOf(member.role) === 'accountant' ? 'Ask the accountant to choose a private password under “Set my own password” after logging in, so nobody else can act in their name.' : 'Members can only view records; they cannot change anything.'}</p>`
+      : '<p class="small"><b>Write this code down now</b> — it is not shown again. They can change it under “Set my own password”.</p>'}`);
 }
 const splitName = (m) => {
   if (m.surname) return { surname: m.surname, otherNames: m.otherNames || '' };
   const parts = (m.fullName || '').trim().split(/\s+/);
   return { surname: parts.pop() || '', otherNames: parts.join(' ') };
 };
+// Accountants manage plain members of their own center; the committee manages everyone.
+const canManage = (m) => isCommittee() || (isAccountant() && m.centerId === S.me.centerId && roleOf(m.role) === 'member');
+
+async function setActive(m, active) {
+  const d = db();
+  const b = writeBatch(d);
+  b.update(doc(d, 'members', m.id), { active });
+  if (m.uid) {
+    const u = await getDoc(doc(d, 'users', m.uid));
+    if (u.exists()) b.update(doc(d, 'users', m.uid), { active });
+  }
+  await b.commit();
+  await recountStaff(m.centerId);
+  await audit(active ? 'staff.restore' : 'staff.remove', `${m.fullName} (${m.centerId}) ${active ? 'restored' : 'removed'} by ${S.me.fullName}`);
+}
 
 export function staffPage({ q }) {
   const center = isAccountant() ? S.me.centerId : (q.get('center') || '');
@@ -495,58 +516,79 @@ export function staffPage({ q }) {
   if (center) users = users.filter((m) => m.centerId === center);
   if (search) users = users.filter((m) => m.fullName.toLowerCase().includes(search) || (m.loginName || '').toLowerCase().includes(search));
   users.sort((a, b) => a.centerId.localeCompare(b.centerId) || splitName(a).surname.localeCompare(splitName(b).surname));
-  const canManage = (m) => isAdmin() || (isAccountant() && m.centerId === S.me.centerId && m.role === 'member');
+  const current = users.filter((m) => m.active !== false);
+  const removed = users.filter((m) => m.active === false);
+  const row = (m) => `<tr class="${m.active === false ? 'inactive' : ''}">
+    <td><b>${esc(m.fullName)}</b><div class="muted small">${isCommittee() ? `${esc(m.centerId)} · ` : ''}${esc(roleLabel(m.role))} · logs in as <code>${esc(m.loginName)}</code>${m.phone ? ` · ${esc(m.phone)}` : ''}</div></td>
+    <td class="num">${money(memberTotal(m.id))}</td>
+    <td class="staff-actions">${canManage(m) && m.uid !== S.user.uid ? (m.active === false
+      ? `<button class="btn btn-ghost btn-sm" data-restore="${esc(m.id)}">Restore</button>`
+      : `<a class="btn btn-ghost btn-sm" href="#/staff/${esc(m.id)}">Edit</a><button class="btn btn-ghost btn-sm" data-reset="${esc(m.id)}">Reset login</button><button class="btn btn-ghost btn-sm neg" data-remove="${esc(m.id)}">Remove</button>`) : ''}</td></tr>`;
+  const head = '<thead><tr><th>Name</th><th class="num">Contributed</th><th></th></tr></thead>';
   return {
-    title: 'Staff',
+    title: isAccountant() ? 'My center\'s members' : 'Members & roles',
     html: `<form class="toolbar filters" data-filter="staff">
       ${isAccountant() ? `<b>${esc(S.me.centerId)} — ${esc(centerName(S.me.centerId))}</b>` : `<select name="center">${options(S.centers.map((c) => [c.id, `${c.id} — ${c.name}`]), center, 'All centers')}</select>`}
       <input type="search" name="q" value="${esc(q.get('q') || '')}" placeholder="Search by name"><button class="btn btn-ghost" type="submit">Search</button><span class="spacer"></span>
-      ${isAdmin() || isAccountant() ? '<a class="btn" href="#/staff/new">➕ Add staff</a>' : ''}${isAdmin() ? '<a class="btn btn-ghost" href="#/staff/import">⬆ Import CSV</a>' : ''}
+      <a class="btn" href="#/staff/new${center && isCommittee() ? `?center=${esc(center)}` : ''}">➕ Add ${isAccountant() ? 'member' : 'person'}</a>
+      ${isCommittee() ? '<a class="btn btn-ghost" href="#/staff/import">⬆ Import CSV</a>' : ''}
     </form>
-    ${isAccountant() ? '<p class="muted">Add every staff member of your center here. Each person gets a 6-digit code; they log in by choosing the center, typing their surname and entering the code.</p>' : ''}
-    <p class="muted small">${users.filter((u) => u.active !== false).length} active staff shown.</p>
-    <div class="card"><div class="table-wrap"><table class="table">
-      <thead><tr><th>Center</th><th>Name</th><th>Logs in as</th><th>Role</th><th class="num">Total contributed</th><th>Status</th><th></th></tr></thead>
-      <tbody>${users.map((m) => `<tr class="${m.active === false ? 'inactive' : ''}"><td>${esc(m.centerId)}</td>
-        <td>${esc(m.fullName)}<div class="muted small">${esc(m.phone)}</div></td><td><code>${esc(m.loginName)}</code></td><td>${esc(ROLES[m.role])}</td>
-        <td class="num">${money(memberTotal(m.id))}</td><td>${m.active === false ? 'Inactive' : 'Active'}</td>
-        <td class="nowrap">${canManage(m) ? `<a href="#/staff/${esc(m.id)}">Edit</a> <button class="link" data-reset="${esc(m.id)}">New code</button>` : ''}</td></tr>`).join('')
-        || '<tr><td colspan="7" class="muted">No staff yet. Tap “Add staff”.</td></tr>'}</tbody></table></div></div>`,
+    <p class="muted">${isAccountant()
+      ? 'Add every member of your center here. They log in by choosing the center, typing their surname and entering the center code. Members can only view records.'
+      : 'Add accountants (one per center), committee members and members for any center. Accountants can only add and remove members of their own center.'}</p>
+    <p class="muted small">${current.length} active ${current.length === 1 ? 'person' : 'people'} shown.</p>
+    <div class="card"><div class="table-wrap"><table class="table staff-table">${head}
+      <tbody>${current.map(row).join('') || '<tr><td colspan="3" class="muted">Nobody yet. Tap “Add”.</td></tr>'}</tbody></table></div></div>
+    ${removed.length ? `<details class="card"><summary><b>Removed (${removed.length})</b> <span class="muted small">— kept so their payment history stays correct</span></summary>
+      <div class="table-wrap"><table class="table staff-table">${head}<tbody>${removed.map(row).join('')}</tbody></table></div></details>` : ''}`,
     bind(root) {
       $$('[data-reset]', root).forEach((b) => b.addEventListener('click', async () => {
         const m = byId(S.members, b.dataset.reset);
-        if (m.uid === S.user.uid) return toast('Use "Change my code" in the top-right menu to change your own code.', 'info');
-        if (!confirm(`Give ${m.fullName} a new code? Their old code will stop working.`)) return;
+        const msg = roleOf(m.role) === 'committee' ? `Give ${m.fullName} a new login code? Their old password will stop working.`
+          : `Reset ${m.fullName}'s login? They will log in with the center code ${m.centerId} again (any private password they set stops working).`;
+        if (!confirm(msg)) return;
         b.disabled = true;
-        try { showLoginCode(m, await resetStaffPassword(m), false); } catch (e) { toast(friendlyError(e), 'danger'); } finally { b.disabled = false; }
+        try { showLoginDetails(m, await resetStaffPassword(m), false); } catch (e) { toast(friendlyError(e), 'danger'); } finally { b.disabled = false; }
+      }));
+      $$('[data-remove]', root).forEach((b) => b.addEventListener('click', async () => {
+        const m = byId(S.members, b.dataset.remove);
+        if (!confirm(`Remove ${m.fullName}? They will no longer be able to log in. Their past contributions stay in the records.`)) return;
+        b.disabled = true;
+        try { await setActive(m, false); toast(`${m.fullName} removed.`, 'info'); } catch (e) { toast(friendlyError(e), 'danger'); b.disabled = false; }
+      }));
+      $$('[data-restore]', root).forEach((b) => b.addEventListener('click', async () => {
+        const m = byId(S.members, b.dataset.restore);
+        b.disabled = true;
+        try { await setActive(m, true); toast(`${m.fullName} restored.`); } catch (e) { toast(friendlyError(e), 'danger'); b.disabled = false; }
       }));
     },
   };
 }
 
-export function editStaffPage({ id }) {
+const ROLE_HELP = `<p class="muted small"><b>Member</b>: can only view. <b>Center Accountant</b>: adds and removes members of their own center and records that center's payments.
+  <b>Welfare Committee</b>: manages everything for all centers — accountants, members, payments, claims, expenses and settings.</p>`;
+
+export function editStaffPage({ id, q }) {
   const m = id ? byId(S.members, id) : null;
-  if (id && !m) return { title: 'Staff', html: '<div class="card empty"><p>Staff member not found.</p></div>' };
-  if (m && !(isAdmin() || (m.centerId === S.me.centerId && m.role === 'member'))) return { title: 'Staff', html: '<div class="card empty"><p>You cannot edit this person.</p></div>' };
-  const centerId = m?.centerId || S.me.centerId;
+  if (id && !m) return { title: 'Members', html: '<div class="card empty"><p>Person not found.</p></div>' };
+  if (m && !canManage(m)) return { title: 'Members', html: '<div class="card empty"><p>You cannot edit this person.</p></div>' };
+  const centerId = m?.centerId || (isCommittee() ? (q?.get('center') || S.me.centerId) : S.me.centerId);
   const nm = m ? splitName(m) : { surname: '', otherNames: '' };
+  const self = m && m.uid === S.user.uid;
   return {
-    title: m ? 'Edit staff member' : 'Add staff member',
+    title: m ? 'Edit person' : (isAccountant() ? 'Add member' : 'Add person'),
     html: `<div class="card narrow"><form class="form" id="staffForm">
-      ${isAdmin() && !m ? `<label>Center <select name="center" required>${options(S.centers.map((c) => [c.id, `${c.id} — ${c.name}`]), centerId)}</select></label>`
+      ${isCommittee() && !m ? `<label>Center <select name="center" required>${options(S.centers.filter((c) => c.active !== false).map((c) => [c.id, `${c.id} — ${c.name}`]), centerId)}</select></label>`
         : `<p class="muted">Center: <b>${esc(centerId)} — ${esc(centerName(centerId))}</b></p>`}
+      ${isCommittee() && !self ? `<label>Role <select name="role">${options(Object.entries(ROLES), roleOf(m?.role || 'member'))}</select></label>${ROLE_HELP}` : ''}
       <div class="row"><label class="grow">Surname <input name="surname" value="${esc(nm.surname)}" required autocapitalize="words"></label>
       <label class="grow">Other names <input name="otherNames" value="${esc(nm.otherNames)}" autocapitalize="words"></label></div>
       ${m ? `<p class="small">Logs in as: <code>${esc(m.loginName)}</code> <span class="muted">(cannot be changed)</span></p>`
         : `<label>Login name <small>(the surname — change only if someone at this center already has the same surname, e.g. "Mensah Ama")</small><input name="loginName" autocapitalize="words"></label>`}
       <label>Phone <small>(optional)</small><input name="phone" value="${esc(m?.phone || '')}" inputmode="tel"></label>
-      ${isAdmin() ? `<label>Role <select name="role">${options(Object.entries(ROLES), m?.role || 'member')}</select></label>
-        <p class="muted small"><b>Center Accountant</b>: adds the center's staff, records the monthly payment and pays approved claims. <b>Welfare Official</b>: records claims, sees beneficiaries, verifies payments, adds expenses. <b>Administrator</b>: manages centers, settings and the constitution.</p>` : ''}
-      <label class="check"><input type="checkbox" name="active" ${!m || m.active !== false ? 'checked' : ''}> Active member</label>
       <div class="btn-row"><button class="btn" type="submit" value="done">Save</button>
         ${m ? '' : '<button class="btn btn-ghost" type="submit" value="another">Save &amp; add another</button>'}
         <a class="btn btn-ghost" href="#/staff">Cancel</a></div>
-      ${m ? '' : '<p class="muted small">A 6-digit login code will be shown after saving.</p>'}
     </form></div>`,
     bind(root) {
       const form = $('#staffForm', root);
@@ -557,32 +599,34 @@ export function editStaffPage({ id }) {
         sn.addEventListener('input', () => { if (!edited) ln.value = sn.value; });
       }
       onSubmit(form, async (f, submitter) => {
-        const role = isAdmin() ? f.get('role') : 'member';
-        const active = !!f.get('active');
+        const role = isCommittee() && !self ? f.get('role') : (m ? m.role : 'member');
         const surname = f.get('surname').trim(), otherNames = f.get('otherNames').trim();
         if (!surname) throw new Error('Surname is required.');
         const fullName = `${otherNames} ${surname}`.trim();
         if (!m) {
-          const data = { centerId: isAdmin() ? f.get('center') : S.me.centerId, surname, otherNames, loginName: f.get('loginName') || surname, phone: f.get('phone').trim(), role, active };
-          const code = await createStaffAccount(data);
-          showLoginCode({ ...data, fullName, loginName: data.loginName.trim() }, code);
+          const data = { centerId: isCommittee() ? f.get('center') : S.me.centerId, surname, otherNames, loginName: f.get('loginName') || surname, phone: f.get('phone').trim(), role };
+          const result = await createStaffAccount(data);
+          showLoginDetails({ ...data, fullName }, result);
           if (submitter?.value === 'another') {
+            const keepCenter = data.centerId, keepRole = role;
             form.reset();
-            if (isAdmin()) $('[name=center]', form).value = data.centerId;
+            if (isCommittee()) { $('[name=center]', form).value = keepCenter; $('[name=role]', form).value = keepRole; }
             sn.focus();
-          } else go('staff');
+          } else go(isCommittee() ? `staff?center=${encodeURIComponent(data.centerId)}` : 'staff');
           return;
         }
-        if (m.uid === S.user.uid && (role !== m.role || !active)) throw new Error('You cannot change your own role or deactivate yourself.');
         const d = db();
         const b = writeBatch(d);
-        b.update(doc(d, 'members', m.id), { surname, otherNames, fullName, phone: f.get('phone').trim(), role, active });
-        const u = await getDoc(doc(d, 'users', m.uid));
-        if (u.exists()) b.update(doc(d, 'users', m.uid), { fullName, role, active });
+        b.update(doc(d, 'members', m.id), { surname, otherNames, fullName, phone: f.get('phone').trim(), role });
+        const u = m.uid ? await getDoc(doc(d, 'users', m.uid)) : null;
+        if (u?.exists()) b.update(doc(d, 'users', m.uid), { fullName, role });
         await b.commit();
-        if ((m.active !== false) !== active) await recountStaff(m.centerId);
-        await audit('staff.save', `${fullName} (${m.centerId}) saved as ${ROLES[role]}${active ? '' : ' (inactive)'}`);
-        toast('Staff details saved.');
+        if (roleOf(role) !== roleOf(m.role)) {
+          // committee members use their own password; others use the center code
+          toast(`${fullName} is now ${roleLabel(role)}. Use “Reset login” to give them the right login.`, 'info');
+        }
+        await audit('staff.save', `${fullName} (${m.centerId}) saved as ${roleLabel(role)}`);
+        toast('Saved.');
         go('staff');
       });
     },
@@ -605,9 +649,9 @@ function parseCSV(text) {
 
 export function importStaffPage() {
   return {
-    title: 'Import staff',
+    title: 'Import people',
     html: `<div class="card narrow"><p>Upload a CSV (save one from Excel or Google Sheets) with a header row:<br><code>center_code,surname,other_names,phone,role,login_name</code><br>
-      Only <code>center_code</code> and <code>surname</code> are required. <code>role</code> can be member, accountant, welfare_officer or admin.
+      Only <code>center_code</code> and <code>surname</code> are required. <code>role</code> can be member (default), accountant or committee.
       <code>login_name</code> is only needed when two people at the same center share a surname.</p>
       <pre class="code">center_code,surname,other_names,phone,role,login_name
 GH0101,Mensah,Ama,0241234567,accountant,
@@ -625,23 +669,23 @@ GH0101,Mensah,Kwame,,,Mensah Kwame</pre>
         const created = [], skipped = [];
         const touched = new Set();
         for (const [i, r] of rows.entries()) {
-          const data = { centerId: col(r, 'center_code').toUpperCase(), surname: col(r, 'surname'), otherNames: col(r, 'other_names'), loginName: col(r, 'login_name'), phone: col(r, 'phone'), role: col(r, 'role') || 'member' };
+          const data = { centerId: col(r, 'center_code').toUpperCase(), surname: col(r, 'surname'), otherNames: col(r, 'other_names'), loginName: col(r, 'login_name'), phone: col(r, 'phone'), role: (col(r, 'role') || 'member').toLowerCase() };
           out.innerHTML = `<div class="alert alert-info">Creating accounts… ${i + 1} of ${rows.length}</div>`;
           try {
             if (!byId(S.centers, data.centerId)) throw new Error(`unknown center ${data.centerId}`);
-            const code = await createStaffAccount(data, { recount: false });
-            created.push({ ...data, loginName: data.loginName || data.surname, fullName: `${data.otherNames} ${data.surname}`.trim(), code });
+            const res = await createStaffAccount(data, { recount: false });
+            created.push({ ...data, loginName: res.loginName, fullName: `${data.otherNames} ${data.surname}`.trim(), password: res.code || `center code ${data.centerId}` });
             touched.add(data.centerId);
           } catch (e) { skipped.push(`Row ${i + 2}: ${friendlyError(e)}`); }
         }
         for (const c of touched) await recountStaff(c);
-        out.innerHTML = `<div class="card"><h2>Imported ${created.length} staff${skipped.length ? `, ${skipped.length} skipped` : ''}</h2>
+        out.innerHTML = `<div class="card"><h2>Imported ${created.length}${skipped.length ? `, ${skipped.length} skipped` : ''}</h2>
           ${skipped.length ? `<div class="alert alert-warning">${skipped.map(esc).join('<br>')}</div>` : ''}
-          ${created.length ? `<p><b>Download or write down these codes now</b> — they are not shown again. <button class="btn btn-ghost btn-sm" id="dlPw">⬇ Download as CSV</button></p>
-          <table class="table compact"><thead><tr><th>Center</th><th>Name</th><th>Logs in as</th><th>Code</th></tr></thead>
-          <tbody>${created.map((c) => `<tr><td>${esc(c.centerId)}</td><td>${esc(c.fullName)}</td><td>${esc(c.loginName)}</td><td><code>${esc(c.code)}</code></td></tr>`).join('')}</tbody></table>` : ''}</div>`;
+          ${created.length ? `<p><button class="btn btn-ghost btn-sm" id="dlPw">⬇ Download login list</button></p>
+          <table class="table compact"><thead><tr><th>Center</th><th>Name</th><th>Surname to type</th><th>Password</th></tr></thead>
+          <tbody>${created.map((c) => `<tr><td>${esc(c.centerId)}</td><td>${esc(c.fullName)}</td><td>${esc(c.loginName)}</td><td>${esc(c.password)}</td></tr>`).join('')}</tbody></table>` : ''}</div>`;
         const dl = $('#dlPw', out);
-        if (dl) dl.onclick = () => downloadCSV('staff-login-codes.csv', [['center_code', 'name', 'login_name', 'code'], ...created.map((c) => [c.centerId, c.fullName, c.loginName, c.code])]);
+        if (dl) dl.onclick = () => downloadCSV('login-list.csv', [['center_code', 'name', 'surname_to_type', 'password'], ...created.map((c) => [c.centerId, c.fullName, c.loginName, c.password])]);
       });
     },
   };

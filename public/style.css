@@ -293,3 +293,11 @@ form.inline input { width: auto; }
 .auth-card hr { border: 0; border-top: 1px solid var(--border); margin: .5rem 0; }
 a.center-tile { color: inherit; display: block; }
 a.center-tile:hover { text-decoration: none; background: #fafcfb; }
+.staff-actions { display: flex; gap: .35rem; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 760px) {
+  .staff-actions { justify-content: flex-start; }
+  .staff-table tbody tr { display: grid; grid-template-columns: 1fr auto; }
+  .staff-table td.staff-actions { grid-column: 1 / -1; border-bottom: 1px solid var(--border); padding-top: 0; }
+  .staff-table tbody td { border-bottom: 0; }
+  .staff-table thead { display: none; }
+}
