@@ -122,7 +122,7 @@ function friendlyError(e) {
   if (code.includes('permission-denied')) return 'You do not have permission to do that.';
   if (code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found')) return 'Center, surname or code is incorrect.';
   if (code.includes('too-many-requests')) return 'Too many attempts. Please wait a few minutes and try again.';
-  if (code.includes('network')) return 'Network problem. Check your internet connection.';
+  if (code.includes('network') || code.includes('unavailable') || /offline/i.test(e?.message || '')) return 'Could not connect to the database. Check your internet connection (switch between Wi-Fi and mobile data, or turn off any VPN or data saver) and try again.';
   if (code.includes('weak-password')) return 'Code is too short (use at least 6 characters).';
   return e?.message || String(e);
 }

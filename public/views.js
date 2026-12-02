@@ -35,7 +35,7 @@ async function handleAuth(user) {
   S.user = user; S.me = null;
   if (!user) { render(); return; }
   try {
-    const snap = await getDoc(doc(db(), 'users', user.uid));
+    const snap = await withRetry(() => getDoc(doc(db(), 'users', user.uid)));
     if (!snap.exists() || snap.data().active !== true) {
       loginNotice = snap.exists() ? 'Your account has been removed. Please contact your center accountant or the welfare committee.'
         : 'This login is no longer valid (your password may have been reset). Use your new temporary password.';
@@ -339,16 +339,30 @@ function updateChrome() { /* forms stay untouched while data changes in the back
 // ============================================================================
 // Logged-out pages: login and first-time setup
 // ============================================================================
+// Retries a few times: on a weak mobile signal the first attempt often fails with "client is offline".
+async function withRetry(fn, tries = 3) {
+  for (let i = 1; ; i++) {
+    try { return await fn(); } catch (e) {
+      const transient = /offline|unavailable|network/i.test(`${e?.code} ${e?.message}`);
+      if (!transient || i >= tries) throw e;
+      await new Promise((r) => setTimeout(r, 1500 * i));
+    }
+  }
+}
+
 async function loggedOutPage() {
   $('#app').innerHTML = '<div class="loading"><div><div class="spinner"></div>Loading…</div></div>';
   let pub = null, centers = [];
   try {
-    const p = await getDoc(doc(db(), 'config', 'public'));
+    const p = await withRetry(() => getDoc(doc(db(), 'config', 'public')));
     pub = p.exists() ? p.data() : null;
-    if (pub) centers = docsOf(await getDocs(collection(db(), 'centers'))).filter((c) => c.active !== false).sort((a, b) => a.id.localeCompare(b.id));
+    if (pub) centers = docsOf(await withRetry(() => getDocs(collection(db(), 'centers')))).filter((c) => c.active !== false).sort((a, b) => a.id.localeCompare(b.id));
   } catch (e) {
-    $('#app').innerHTML = `<div class="auth-wrap"><div class="auth-card"><div class="alert alert-danger">Could not reach the database: ${esc(friendlyError(e))}</div>
-      <p class="small muted">If you have just created the Firebase project, check that Firestore is created and the security rules are published.</p></div></div>`;
+    const denied = String(e?.code || '').includes('permission-denied');
+    $('#app').innerHTML = `<div class="auth-wrap"><div class="auth-card"><div class="alert alert-danger">${esc(friendlyError(e))}</div>
+      ${denied ? '<p class="small muted">The database security rules are blocking access. A committee member should check Firestore Database → Rules.</p>' : ''}
+      <button class="btn btn-block" id="retryLoad">Try again</button></div></div>`;
+    $('#retryLoad').onclick = () => loggedOutPage();
     return;
   }
   S.pub = pub;

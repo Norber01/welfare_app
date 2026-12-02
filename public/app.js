@@ -1,7 +1,7 @@
 // Staff Welfare Portal — start-up: connect to Firebase, then hand over to views.js.
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, connectAuthEmulator } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import { getFirestore, connectFirestoreEmulator } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { initializeFirestore, connectFirestoreEmulator } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 import { ctx } from './lib.js';
 import { start } from './views.js';
 
@@ -21,7 +21,8 @@ if (!cfg || !cfg.apiKey) {
 } else {
   const app = initializeApp(cfg);
   ctx.auth = getAuth(app);
-  ctx.db = getFirestore(app);
+  // Long polling works on mobile networks, VPNs and proxies that break Firestore's default streaming connection.
+  ctx.db = initializeFirestore(app, { experimentalForceLongPolling: true });
   ctx.secondaryAuth = getAuth(initializeApp(cfg, 'secondary')); // used to create staff accounts without logging you out
   if (cfg.useEmulator) {
     connectAuthEmulator(ctx.auth, 'http://127.0.0.1:9099', { disableWarnings: true });
