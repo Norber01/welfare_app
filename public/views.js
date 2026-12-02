@@ -385,14 +385,21 @@ async function loggedOutPage() {
   </div></div>`;
   onSubmit($('#loginForm'), async (f) => {
     const key = memberKey(f.get('center'), f.get('staff'));
-    const login = await getDoc(doc(db(), 'logins', key));
+    const login = await withRetry(() => getDoc(doc(db(), 'logins', key)));
     if (!login.exists()) throw new Error('Center, surname or password is incorrect. If two people at your center share a surname, your accountant will tell you your login name.');
     try { localStorage.setItem('lastCenter', f.get('center')); } catch (_) { /* private mode */ }
     await setPersistence(ctx.auth, f.get('remember') ? browserLocalPersistence : browserSessionPersistence);
     const typed = f.get('password').trim();
     // People who log in with the center code: turn the typed code into their stored secret.
     const secret = login.data().method === 'center' ? centerPassword(typed) : typed;
-    await signInWithEmailAndPassword(ctx.auth, login.data().email, secret);
+    try {
+      await withRetry(() => signInWithEmailAndPassword(ctx.auth, login.data().email, secret));
+    } catch (e) {
+      if (String(e?.code).includes('network')) {
+        throw new Error('The database was reached, but the Google sign-in service (identitytoolkit.googleapis.com) could not be reached from this network. Try Wi-Fi instead of mobile data (or the other way round), or another network, then log in again.');
+      }
+      throw e;
+    }
   });
 }
 
